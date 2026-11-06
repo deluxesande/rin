@@ -17,14 +17,12 @@ Rin is a study companion. It is not an exam-time tool, and it is meant to suppor
 
 The Rin codebase is proprietary and closed source. The journey is built in public.
 
-This repository is the central hub for:
+This repository is private and holds the work in progress:
 
-- Architectural decisions and the reasoning behind them
-- Progress logs
-- Public roadmaps
-- Community discussions
+- `python-backend/`: the Python (FastAPI) backend service
+- `android-client/`: the Kotlin mobile proof of concept (just started)
 
-There is no source code in this repository, and none will be published here.
+Architectural decisions, progress logs, and the roadmap will be shared publicly as they are ready.
 
 ## Tech stack
 
@@ -43,28 +41,25 @@ Still exploring (nothing is committed yet):
 
 ## Development log
 
-_Coming soon._ Progress notes will live in [`devlog/`](devlog/), newest first.
+_Coming soon._
 
 ## Roadmap
 
-_Coming soon._ The public roadmap will live in [`ROADMAP.md`](ROADMAP.md).
+_Coming soon._
 
 ## Community
 
-Questions, ideas, and feedback are welcome in this repository's Discussions and Issues.
+_Coming soon._ Community discussions will open once there is a public place for them.
 
 ## Repository layout
 
 ```
 .
 ├── README.md
-├── ROADMAP.md              Public roadmap
-├── devlog/                 Progress logs
-└── docs/
-    ├── architecture/       High-level architecture notes
-    └── decisions/          Architecture decision records
+├── python-backend/     FastAPI backend service
+└── android-client/     Kotlin mobile proof of concept
 ```
 
 ## License
 
-The code is proprietary. All rights reserved. This repository contains documentation only.
+The code is proprietary. All rights reserved.
