@@ -19,3 +19,6 @@ Student lecture notetaker: Android client records lectures, this FastAPI service
 ## Standing rule: layout (keep it maintainable as it grows)
 - `api/` one router file per endpoint group; `services/<concern>/` (audio, jobs, db, ai) one folder per concern; `workers/` one file per job kind plus `maintenance.py`; `settings.py` holds shared paths and limits; `tests/<area>/` mirrors the code.
 - New endpoint group = new file in `api/` plus `include_router` in `main.py`. New job kind = new file in `workers/` plus one entry in `HANDLERS` (`workers/__main__.py`). Split a file once it holds more than one concern.
+
+## Standing rule: repositories
+- `deluxesande/rin` is the single repo for this project (private). Never create another repo for it, public or otherwise (no `-public`, docs-only or mirror repos), and never change its visibility without being asked.
