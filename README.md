@@ -22,8 +22,6 @@ This repository is private and holds the work in progress:
 - `python-backend/`: the Python (FastAPI) backend service
 - `android-client/`: the Kotlin mobile proof of concept (just started)
 
-Architectural decisions, progress logs, and the roadmap will be shared publicly as they are ready.
-
 ## Tech stack
 
 A high-level view of the documented stack:
@@ -38,18 +36,6 @@ Still exploring (nothing is committed yet):
 
 - A mobile proof of concept using Kotlin
 - Offline audio processing using Vosk
-
-## Development log
-
-_Coming soon._
-
-## Roadmap
-
-_Coming soon._
-
-## Community
-
-_Coming soon._ Community discussions will open once there is a public place for them.
 
 ## Repository layout
 
