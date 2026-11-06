@@ -5,7 +5,6 @@ from pydub.generators import WhiteNoise
 
 import settings
 from workers import audio as audio_worker
-from workers import maintenance
 from services.jobs import queue as jobs
 from services.db.engine import close_db, open_db
 from tests.testdb import test_db

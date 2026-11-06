@@ -5,7 +5,6 @@ from pathlib import Path
 from sqlalchemy import func, update
 
 import settings
-from workers import audio as audio_worker
 from workers import maintenance
 from services.jobs import queue as jobs
 from services.db.engine import close_db, connection, open_db

@@ -1,7 +1,6 @@
 import tempfile
 from pathlib import Path
 
-from pydub import AudioSegment
 from pydub.generators import WhiteNoise
 
 from services.audio.chunking import chunk_audio
