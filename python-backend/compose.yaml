@@ -1,0 +1,46 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17  # Postgres 17 + pgvector: one database for the queue and the embeddings
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: rin
+    ports:
+      - "127.0.0.1:5432:5432"  # local only, never exposed on the network
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    # Tuned for a small box (about 2 GB for the DB) and a steady p99
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=2GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - max_connections=100
+      - -c
+      - random_page_cost=1.1  # SSD
+      - -c
+      - jit=off  # JIT compile time spikes small-query latency
+      - -c
+      - wal_compression=on
+      - -c
+      - checkpoint_completion_target=0.9  # spread checkpoint writes so they don't stall queries
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - idle_in_transaction_session_timeout=60s  # a stuck client can't hold locks forever
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rin -d rin"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

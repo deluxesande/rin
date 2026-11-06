@@ -1,0 +1,16 @@
+[project]
+name = "python-backend"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "audioop-lts>=0.2.2",
+    "fastapi[standard]>=0.162.0",
+    "psycopg[binary,pool]>=3.3.8",
+    "pydub>=0.25.1",
+    "python-multipart>=0.0.33",
+    "sqlalchemy>=2.1.8",
+    "uvicorn[standard]>=0.54.0",
+    "vosk>=0.3.45",
+    "webrtcvad-wheels>=2.0.14.post1",
+]
