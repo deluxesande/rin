@@ -1,0 +1,115 @@
+{
+  "info": {
+    "name": "Rin API",
+    "description": "Run the API first: uv run --env-file .env fastapi dev main.py. Run the workers too: uv run --env-file .env python -m workers.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "jobId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Upload audio",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/upload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "upload"
+          ]
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": []
+            }
+          ]
+        },
+        "description": "Pick an audio file in the Body tab (.m4a .aac .mp3 .ogg .opus .wav, up to 50 MB). The job id is saved automatically."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Remember the job id so the next requests can use {{jobId}}",
+              "if (pm.response.code === 200) { pm.collectionVariables.set('jobId', pm.response.json().id); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Job status",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/jobs/{{jobId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs",
+            "{{jobId}}"
+          ]
+        },
+        "description": "Send repeatedly until status is done (queued, processing, done or failed)."
+      }
+    },
+    {
+      "name": "3. List chunks",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/jobs/{{jobId}}/chunks",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs",
+            "{{jobId}}",
+            "chunks"
+          ]
+        },
+        "description": "Only works once the job is done (409 before that)."
+      }
+    },
+    {
+      "name": "4. Download chunk 0",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/jobs/{{jobId}}/chunks/0",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs",
+            "{{jobId}}",
+            "chunks",
+            "0"
+          ]
+        },
+        "description": "Use Send and Download in Postman to save the .ogg file, then play it."
+      }
+    }
+  ]
+}

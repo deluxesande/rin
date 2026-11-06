@@ -22,3 +22,4 @@ Student lecture notetaker: Android client records lectures, this FastAPI service
 
 ## Standing rule: repositories
 - `deluxesande/rin` is the single repo for this project (private). Never create another repo for it, public or otherwise (no `-public`, docs-only or mirror repos), and never change its visibility without being asked.
+- Manual API testing: import `postman/Rin.postman_collection.json` into Postman or Bruno (or use http://localhost:8000/docs).
