@@ -19,6 +19,7 @@
 - Per-chunk data (done): `start_ms` in the original, `pause_before_ms` (silence cut before it), `loudness_db`. `chunk_audio` returns `SpeechChunk` objects.
 - Lectures (done): `POST /lectures`, `GET /lectures/{id}` (segments in order with status); `/upload` takes optional `lecture_id` + `seq` (both or neither); resending a segment returns the same job. Migration `35bd77e6b58a`.
 - Speed (measured on a synthetic 10 minute segment, one core): about 4.3 s end to end, roughly 140x realtime, 102 MB peak memory. Gains came from encoding chunks by piping PCM into ffmpeg in parallel (5.2 s to 1.8 s) and resampling before filtering (1.7 s to 0.8 s). Remaining time is two ffmpeg decode/denoise passes (about 1.5 s each). Capacity is roughly 90 ten-minute segments per minute on 8 cores.
+- Audio step validated on a real 12 s clip (12:31 run on the new code): noise reduction and chunking sound good; saved start 960 ms, 960 ms cut before it, loudness -24.3 dBFS, 34 KB. Audio is considered done for now; retune `VAD_MODE`, `NOISE_REDUCTION_DB` and the Opus bitrate if longer or noisier lectures need it. Note: `python -m workers` does not auto-reload, so restart it after code changes.
 - Added dependencies: `webrtcvad-wheels`, `psycopg[binary,pool]`, `sqlalchemy`, `alembic`.
 
 ## Decisions
@@ -26,10 +27,10 @@
 - Current phase is non-AI only: do the cheap work locally so later AI calls get less, smaller input and cost fewer credits. The diagram's transcription, hint extraction and pgvector embedding steps are the later AI layer.
 - Mesh of phones recording the same lecture: parked, not in scope for now.
 
-## Next (one step at a time, non-AI; audio first, lectures and notes later)
-1. Real lecture clip: listen to the chunks, retune `VAD_MODE`, `NOISE_REDUCTION_DB`, Opus bitrate (needs a clip from you). Then the AI handoff experiment: cost and accuracy with and without each step.
+## Next (one step at a time)
+1. Topic scoring from past papers (the diagram's paper job): needs the `topics` / `topic_stats` columns defined.
 2. Auth / per-user scoping on all endpoints (marked `# Shortcut:`).
-3. Lecture-level timeline (segment durations) if the AI step needs absolute positions across segments.
+3. Test audio on a longer, noisier lecture, and a lecture-level timeline across segments if needed.
 
 ## Parked
 - Mesh merge of multi-phone recordings (cross-correlation, SNR pick or delay-and-sum; needs numpy/scipy). Not working on it for now.
