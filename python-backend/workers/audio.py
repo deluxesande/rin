@@ -3,10 +3,8 @@ from pathlib import Path
 
 import settings
 from services.audio.chunking import chunk_audio
+from services.audio.encoding import encode_all
 from services.jobs.queue import add_chunks, claim_job, fail_job, finish_job
-
-# Speech-grade Opus: about 10x smaller than 16 kHz WAV, so later AI calls upload and bill less
-CHUNK_EXPORT = {"format": "ogg", "codec": "libopus", "bitrate": "24k", "parameters": ["-application", "voip"]}
 
 
 def process_next() -> bool:
@@ -21,20 +19,18 @@ def process_next() -> bool:
         chunks = chunk_audio(Path(path))
         out = settings.PROCESSED_DIR / job_id
         out.mkdir(parents=True, exist_ok=True)
-        rows = []
-        for i, chunk in enumerate(chunks):
-            file = out / f"{i:04d}.ogg"
-            chunk.audio.export(file, **CHUNK_EXPORT)
-            rows.append(
-                {
-                    "idx": i,
-                    "duration_ms": len(chunk.audio),
-                    "size_bytes": file.stat().st_size,
-                    "start_ms": chunk.start_ms,
-                    "pause_before_ms": chunk.pause_before_ms,
-                    "loudness_db": chunk.loudness_db,
-                }
-            )
+        files = encode_all([chunk.audio for chunk in chunks], out)
+        rows = [
+            {
+                "idx": i,
+                "duration_ms": len(chunk.audio),
+                "size_bytes": file.stat().st_size,
+                "start_ms": chunk.start_ms,
+                "pause_before_ms": chunk.pause_before_ms,
+                "loudness_db": chunk.loudness_db,
+            }
+            for i, (chunk, file) in enumerate(zip(chunks, files))
+        ]
         add_chunks(job_id, rows)
         finish_job(job_id, len(chunks))
         # The original upload is no longer needed. Failed jobs keep theirs until they expire.

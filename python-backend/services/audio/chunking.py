@@ -11,8 +11,9 @@ from pydub import AudioSegment
 from pydub.effects import normalize
 
 SAMPLE_RATE = 16_000
-# Two 12 dB/octave high-passes (24 dB/octave) cut rumble and 50/60 Hz mains hum
-RUMBLE_FILTER = "highpass=f=100,highpass=f=100"
+# Resample to 16 kHz first (so the filters process 2.75x fewer samples than at 44.1 kHz), then two 12 dB/octave
+# high-passes (24 dB/octave) cut rumble and 50/60 Hz mains hum
+RUMBLE_FILTER = f"aresample={SAMPLE_RATE},highpass=f=100,highpass=f=100"
 # afftdn then cuts steady background noise (fans, projectors, hiss). Its nf setting is the room's noise level and must
 # sit at or just above the real floor, so it is measured per recording (see estimate_noise_floor_db). Tracking (tn=1)
 # was tried and cancelled the effect.
