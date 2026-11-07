@@ -13,7 +13,8 @@ folder = Path(tempfile.mkdtemp())
 # 1. Dead air is dropped, and chunks respect chunk_ms
 lecture = folder / "lecture.wav"
 (speech + silence + speech + silence + speech).export(lecture, format="wav")  # 9 s
-chunks = chunk_audio(lecture, chunk_ms=5000)
+chunks, length_ms = chunk_audio(lecture, chunk_ms=5000)
+assert 8900 <= length_ms <= 9100  # the full recording, dead air included
 assert len(chunks) == 2
 assert all(len(c.audio) <= 5000 for c in chunks)
 assert 6000 < sum(len(c.audio) for c in chunks) < 8000  # silence removed
@@ -29,5 +30,5 @@ assert all(-30 < c.loudness_db < -5 for c in chunks)  # the stand-in speech is a
 # 3. A recording with no speech gives no chunks
 empty = folder / "empty.wav"
 silence.export(empty, format="wav")
-assert chunk_audio(empty) == []
+assert chunk_audio(empty)[0] == []
 print("ok")

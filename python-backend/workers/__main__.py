@@ -2,8 +2,9 @@ import multiprocessing
 import os
 import time
 
-from services.ai.transcription import check_config
+from services.ai.transcription import check_config as check_model
 from services.db.engine import open_db
+from services.storage.s3 import check_config as check_storage
 from workers import audio
 from workers.maintenance import maintain
 
@@ -15,7 +16,9 @@ HANDLERS = [audio.process_next]
 
 
 def run_worker() -> None:
-    check_config()
+    # Refuse to start without the Vosk model or storage settings
+    check_model()
+    check_storage()
     open_db()
     last_maintenance = 0.0
     while True:
@@ -29,7 +32,8 @@ def run_worker() -> None:
 
 if __name__ == "__main__":
     # One process per core: audio decoding and VAD are CPU-bound
-    processes = [multiprocessing.Process(target=run_worker) for _ in range(os.cpu_count() or 1)]
+    # daemon: when the parent stops (Ctrl+C, or watchfiles restarting it on a code change) the workers stop with it
+    processes = [multiprocessing.Process(target=run_worker, daemon=True) for _ in range(os.cpu_count() or 1)]
     for p in processes:
         p.start()
     for p in processes:

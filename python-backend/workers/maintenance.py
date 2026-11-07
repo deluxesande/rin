@@ -1,18 +1,16 @@
-import shutil
-from pathlib import Path
-
 import settings
-from services.jobs.queue import expire_jobs, requeue_stale
+from services.jobs.delete import delete_expired_jobs
+from services.jobs.update import requeue_stale
+from services.storage import s3
 
 STALE_SECONDS = 15 * 60  # a 10 minute segment takes about a minute, so 15 minutes means the worker died
-RETENTION_DAYS = 7  # processed chunks stay fetchable this long
+FAILED_RETENTION_DAYS = 7  # a failed upload is kept this long so it can be inspected
 
 
-def maintain(stale_seconds: int = STALE_SECONDS, retention_days: int = RETENTION_DAYS) -> None:
+def maintain(stale_seconds: int = STALE_SECONDS, failed_days: int = FAILED_RETENTION_DAYS) -> None:
     # 1. Recover jobs whose worker died
     requeue_stale(stale_seconds)
 
-    # 2. Remove expired jobs and their files
-    for job_id, path in expire_jobs(retention_days):
-        shutil.rmtree(settings.PROCESSED_DIR / job_id, ignore_errors=True)
-        Path(path).unlink(missing_ok=True)
+    # 2. Remove failed and abandoned jobs, and their uploaded originals (finished jobs are kept forever)
+    for key in delete_expired_jobs(failed_days, settings.ABANDONED_UPLOAD_HOURS):
+        s3.delete(key)

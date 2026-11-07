@@ -1,0 +1,69 @@
+from datetime import timedelta
+
+from sqlalchemy import case, func, select, update
+
+from services.db.engine import connection
+from services.db.models import Job
+from services.jobs.add import add_chunks
+from services.notes.add import add_transcript_chunks
+from services.transcripts.update import rebuild_transcript
+
+MAX_ATTEMPTS = 3  # a job that keeps killing its worker is failed instead of retried forever
+
+
+def mark_uploaded(job_id: str) -> bool:
+    # uploading -> queued, once: a second confirm (or two racing ones) changes nothing
+    stmt = update(Job).where(Job.id == job_id, Job.status == "uploading").values(status="queued").returning(Job.id)
+    with connection() as db:
+        return db.execute(stmt).first() is not None
+
+
+def claim_job(kind: str = "audio") -> dict | None:
+    # SKIP LOCKED: workers never wait on each other, each job goes to exactly one of them
+    next_job = (
+        select(Job.id)
+        .where(Job.status == "queued", Job.kind == kind)
+        .order_by(Job.created_at)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+        .scalar_subquery()
+    )
+    claim = (
+        update(Job)
+        .where(Job.id == next_job)
+        .values(status="processing", claimed_at=func.now(), attempts=Job.attempts + 1)
+        .returning(Job.id, Job.object_key, Job.transcript_id, Job.seq)
+    )
+    with connection() as db:
+        row = db.execute(claim).first()
+    return {"id": row[0], "object_key": row[1], "transcript_id": row[2], "seq": row[3]} if row else None
+
+
+def finish_audio_job(job_id: str, transcript_id: str, seq: int, duration_ms: int, rows: list[dict]) -> None:
+    # One transaction: the chunks, the lecture text and the job's status change together or not at all
+    with connection() as db:
+        # 1. Chunk rows and their text as note chunks
+        add_chunks(db, job_id, rows)
+        add_transcript_chunks(db, transcript_id, seq, rows)
+
+        # 2. The job is done, with its measured length (later segments' positions depend on it)
+        db.execute(update(Job).where(Job.id == job_id).values(status="done", chunks=len(rows), duration_ms=duration_ms))
+
+        # 3. Positions in the lecture and the full text
+        rebuild_transcript(db, transcript_id)
+
+
+def fail_job(job_id: str) -> None:
+    with connection() as db:
+        db.execute(update(Job).where(Job.id == job_id).values(status="failed"))
+
+
+def requeue_stale(stale_seconds: int) -> int:
+    # A worker that died mid-job leaves it 'processing'. Put it back, or fail it after MAX_ATTEMPTS.
+    stmt = (
+        update(Job)
+        .where(Job.status == "processing", Job.claimed_at < func.now() - timedelta(seconds=stale_seconds))
+        .values(status=case((Job.attempts >= MAX_ATTEMPTS, "failed"), else_="queued"))
+    )
+    with connection() as db:
+        return db.execute(stmt).rowcount

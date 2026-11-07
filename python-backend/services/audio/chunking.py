@@ -105,7 +105,8 @@ def find_speech(audio: AudioSegment) -> list[tuple[int, int]]:
     return [(a, b) for a, b in regions if b - a >= MIN_SPEECH_MS]
 
 
-def chunk_audio(path: Path, chunk_ms: int = 30_000) -> list[SpeechChunk]:
+def chunk_audio(path: Path, chunk_ms: int = 30_000) -> tuple[list[SpeechChunk], int]:
+    # Returns the chunks and the recording's full length in ms (later segments' positions in the lecture depend on it)
     # 1. Decode and clean (levelling waits until after speech detection, or it would boost the noise floor)
     audio = normalize_audio(path)
 
@@ -136,4 +137,4 @@ def chunk_audio(path: Path, chunk_ms: int = 30_000) -> list[SpeechChunk]:
         start = group[0].start_ms
         chunks.append(SpeechChunk(level_audio(joined), start, start - previous_end, round(joined.dBFS, 1)))
         previous_end = group[-1].end_ms
-    return chunks
+    return chunks, len(audio)

@@ -2,20 +2,20 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-import settings
-from api import jobs, lectures, uploads
+from api import jobs, transcripts, units
 from services.db.engine import close_db, open_db
+from services.storage.s3 import check_config
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings.UPLOAD_DIR.mkdir(exist_ok=True)
+    check_config()  # refuse to start without storage settings
     open_db()
     yield
     close_db()
 
 
 app = FastAPI(title="Rin", lifespan=lifespan)
-app.include_router(lectures.router)
-app.include_router(uploads.router)
+app.include_router(units.router)
+app.include_router(transcripts.router)
 app.include_router(jobs.router)

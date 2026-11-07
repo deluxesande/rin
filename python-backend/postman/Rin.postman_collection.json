@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Rin API",
-    "description": "Run the API first: uv run --env-file .env fastapi dev main.py. Run the workers too: uv run --env-file .env python -m workers. The workers transcribe each chunk offline with Vosk, so the model folder models/vosk-model-small-en-us-0.15 must exist. Just send 1. Upload audio: its test script saves {{jobId}}, waits for the job to finish, then fetches the transcript (see the Console, and the Visualize tab of requests 3 and 4). Requests 2 to 5 reuse {{jobId}} to inspect the same job by hand.",
+    "description": "Start everything: docker compose --env-file .env up -d --build (Postgres, MinIO, API and workers). Run 1 to 6 in order for each segment: unit, transcript, register segment, upload to storage, confirm. Request 6 waits for the worker and prints the lecture text in the Console. For the next segment set seq to 1, 2... and repeat 4-6. Details of every endpoint: API.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,205 +10,131 @@
       "value": "http://localhost:8000"
     },
     {
+      "key": "unitId",
+      "value": "CSC 2101"
+    },
+    {
+      "key": "seq",
+      "value": "0"
+    },
+    {
+      "key": "transcriptId",
+      "value": ""
+    },
+    {
       "key": "jobId",
       "value": ""
     },
     {
-      "key": "lectureId",
+      "key": "uploadUrl",
       "value": ""
     },
     {
-      "key": "transcript",
+      "key": "s3_key",
+      "value": ""
+    },
+    {
+      "key": "s3_x-amz-algorithm",
+      "value": ""
+    },
+    {
+      "key": "s3_x-amz-credential",
+      "value": ""
+    },
+    {
+      "key": "s3_x-amz-date",
+      "value": ""
+    },
+    {
+      "key": "s3_policy",
+      "value": ""
+    },
+    {
+      "key": "s3_x-amz-signature",
       "value": ""
     }
   ],
   "item": [
     {
-      "name": "1. Upload audio",
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/upload",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "upload"
-          ]
-        },
-        "body": {
-          "mode": "formdata",
-          "formdata": [
-            {
-              "key": "file",
-              "type": "file",
-              "src": []
-            }
-          ]
-        },
-        "description": "Pick a real audio file in the Body tab (.m4a .aac .mp3 .ogg .opus .wav, up to 50 MB; a few minutes of speech is enough). After the upload the test script saves {{jobId}}, waits for the job to finish and fetches its transcript: open the Console (bottom left) or the Visualize tab to read it."
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "// Link upload -> transcript: remember the job, wait until it is done, then fetch the text",
-              "const jobId = pm.response.code === 200 ? pm.response.json().id : null;",
-              "if (jobId) {",
-              "    pm.collectionVariables.set('jobId', jobId);",
-              "    pm.collectionVariables.unset('transcript');",
-              "    const baseUrl = pm.collectionVariables.get('baseUrl');",
-              "    const started = Date.now();",
-              "    // Poll the job every 2 s (up to 3 min), then fetch its transcript",
-              "    const poll = () => pm.sendRequest(baseUrl + '/jobs/' + jobId, (error, res) => {",
-              "        const status = !error && res.code === 200 ? res.json().status : 'error';",
-              "        if (status === 'done') {",
-              "            pm.sendRequest(baseUrl + '/jobs/' + jobId + '/transcript', (err, tr) => {",
-              "                if (err || tr.code !== 200) { return console.log('Could not fetch the transcript'); }",
-              "                const t = tr.json();",
-              "                pm.collectionVariables.set('transcript', t.text);",
-              "                console.log('TRANSCRIPT: ' + t.text + (t.failed_chunks ? ' (' + t.failed_chunks + ' chunks failed)' : ''));",
-              "                pm.visualizer.set('<h3>Transcript</h3><p>{{text}}</p>{{#if failed}}<p>{{failed}} chunks failed</p>{{/if}}', { text: t.text, failed: t.failed_chunks });",
-              "            });",
-              "        } else if (status === 'failed' || status === 'error' || Date.now() - started > 180000) {",
-              "            console.log('Job ' + status + ', stopped waiting. Check the worker terminal.');",
-              "        } else {",
-              "            setTimeout(poll, 2000);",
-              "        }",
-              "    });",
-              "    poll();",
-              "}"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "2. Job status",
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/jobs/{{jobId}}",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "jobs",
-            "{{jobId}}"
-          ]
-        },
-        "description": "Send repeatedly until status is done (queued, processing, done or failed). If it says failed, read the worker terminal for the error."
-      }
-    },
-    {
-      "name": "3. Transcript",
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/jobs/{{jobId}}/transcript",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "jobs",
-            "{{jobId}}",
-            "transcript"
-          ]
-        },
-        "description": "The whole job's text, chunks joined in order. 409 until the job is done. failed_chunks counts chunks whose transcription failed (see the worker log). The Visualize tab shows it as text."
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Transcript has text', () => { pm.expect(pm.response.json()).to.have.property('text'); });",
-              "pm.visualizer.set('<h3>Transcript</h3><p>{{text}}</p>{{#if failed}}<p>{{failed}} chunks failed</p>{{/if}}', { text: pm.response.json().text, failed: pm.response.json().failed_chunks });"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "4. List chunks",
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/jobs/{{jobId}}/chunks",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "jobs",
-            "{{jobId}}",
-            "chunks"
-          ]
-        },
-        "description": "Only works once the job is done (409 before that). Each chunk has start_ms (where it begins in the original), pause_before_ms, loudness_db and transcript. transcript is the text Vosk heard (lowercase, no punctuation); \"\" means no speech, null means the transcription call failed (see the worker log). The Visualize tab shows the chunks as a table with the full text joined."
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "// Check the shape, and show the chunks as a table in the Visualize tab",
-              "const chunks = pm.response.json();",
-              "pm.test('Chunks have a transcript field', () => { pm.expect(chunks).to.be.an('array').that.is.not.empty; chunks.forEach(c => pm.expect(c).to.have.property('transcript')); });",
-              "pm.test('No chunk failed transcription', () => { pm.expect(chunks.filter(c => c.transcript === null).map(c => c.idx)).to.eql([]); });",
-              "const rows = chunks.map(c => ({ idx: c.idx, start: (c.start_ms / 1000).toFixed(1), seconds: (c.duration_ms / 1000).toFixed(1), text: c.transcript === null ? '(failed)' : c.transcript }));",
-              "const full = chunks.map(c => c.transcript || '').join(' ').trim();",
-              "pm.visualizer.set('<table><tr><th>#</th><th>start s</th><th>length s</th><th>transcript</th></tr>{{#each rows}}<tr><td>{{idx}}</td><td>{{start}}</td><td>{{seconds}}</td><td>{{text}}</td></tr>{{/each}}</table><h3>Full text</h3><p>{{full}}</p>', { rows, full });"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "5. Download chunk 0",
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/jobs/{{jobId}}/chunks/0",
-          "host": [
-            "{{baseUrl}}"
-          ],
-          "path": [
-            "jobs",
-            "{{jobId}}",
-            "chunks",
-            "0"
-          ]
-        },
-        "description": "Use Send and Download in Postman to save the .ogg file, then play it."
-      }
-    },
-    {
-      "name": "Lectures (segments in order)",
+      "name": "Setup",
       "item": [
         {
-          "name": "A. Create lecture",
+          "name": "1. Add unit",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-              "raw": "{{baseUrl}}/lectures",
+              "raw": "{{baseUrl}}/units",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "lectures"
+                "units"
               ]
             },
-            "description": "Creates a lecture and saves its id. Use it to upload a lecture in several segments."
+            "description": "Adds the unit in {{unitId}}. A 409 means it already exists, which is fine.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{unitId}}\",\n  \"name\": \"Data Structures\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2. List units",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/units",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "units"
+              ]
+            },
+            "description": "Every unit, by code."
+          }
+        },
+        {
+          "name": "3. Create transcript",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transcripts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transcripts"
+              ]
+            },
+            "description": "One transcript per recorded lecture. Saves {{transcriptId}}.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"unit_id\": \"{{unitId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "event": [
             {
@@ -216,47 +142,142 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 201) { pm.collectionVariables.set('lectureId', pm.response.json().id); }"
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('transcriptId', pm.response.json().id); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Upload a segment (repeat per segment)",
+      "item": [
+        {
+          "name": "4. Register segment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transcripts/{{transcriptId}}/segments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transcripts",
+                "{{transcriptId}}",
+                "segments"
+              ]
+            },
+            "description": "Registers segment {{seq}} and returns where to upload it. Change the seq variable (0, 1, 2...) for each segment. Sending the same seq again returns the same job.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"seq\": {{seq}},\n  \"filename\": \"lecture.ogg\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Save the job and the upload form, so request 5 can send the file straight to storage",
+                  "if (pm.response.code === 200) {",
+                  "    const r = pm.response.json();",
+                  "    pm.collectionVariables.set('jobId', r.job_id);",
+                  "    if (r.upload) {",
+                  "        pm.collectionVariables.set('uploadUrl', r.upload.url);",
+                  "        Object.entries(r.upload.fields).forEach(([k, v]) => pm.collectionVariables.set('s3_' + k, v));",
+                  "    } else {",
+                  "        console.log('Segment already uploaded (status ' + r.status + '): skip request 5 and 6');",
+                  "    }",
+                  "}"
                 ]
               }
             }
           ]
         },
         {
-          "name": "B. Upload segment (set seq 0, 1, 2...)",
+          "name": "5. Upload file to storage",
           "request": {
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/upload",
+              "raw": "{{uploadUrl}}",
               "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "upload"
+                "{{uploadUrl}}"
               ]
             },
-            "description": "Pick an audio file, and set seq to the segment position. Segments can arrive in any order; resending the same seq returns the same job. Like request 1, the test script saves {{jobId}}, waits for this segment to finish and fetches its transcript (Console / Visualize).",
             "body": {
               "mode": "formdata",
               "formdata": [
                 {
+                  "key": "key",
+                  "value": "{{s3_key}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-algorithm",
+                  "value": "{{s3_x-amz-algorithm}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-credential",
+                  "value": "{{s3_x-amz-credential}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-date",
+                  "value": "{{s3_x-amz-date}}",
+                  "type": "text"
+                },
+                {
+                  "key": "policy",
+                  "value": "{{s3_policy}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-signature",
+                  "value": "{{s3_x-amz-signature}}",
+                  "type": "text"
+                },
+                {
                   "key": "file",
                   "type": "file",
                   "src": []
-                },
-                {
-                  "key": "lecture_id",
-                  "value": "{{lectureId}}",
-                  "type": "text"
-                },
-                {
-                  "key": "seq",
-                  "value": "0",
-                  "type": "text"
                 }
               ]
-            }
+            },
+            "description": "Sends the audio straight to MinIO (not through the API) with the form from request 4. Pick your file in the last row ('file' must stay last). The file must be inside Postman's working directory (~/Postman/files by default). 204 means stored. A 403 usually means the form expired (30 min): send request 4 again."
+          }
+        },
+        {
+          "name": "6. Confirm upload",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/jobs/{{jobId}}/uploaded",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "jobs",
+                "{{jobId}}",
+                "uploaded"
+              ]
+            },
+            "description": "Tells the API the file is in storage, so the job is queued. The test script then waits for the worker and prints the lecture text in the Console (bottom left)."
           },
           "event": [
             {
@@ -264,26 +285,22 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// Link upload -> transcript for this segment",
-                  "const jobId = pm.response.code === 200 ? pm.response.json().id : null;",
-                  "if (jobId) {",
-                  "    pm.collectionVariables.set('jobId', jobId);",
-                  "    pm.collectionVariables.unset('transcript');",
-                  "    const baseUrl = pm.collectionVariables.get('baseUrl');",
-                  "    const started = Date.now();",
-                  "    // Poll the job every 2 s (up to 3 min), then fetch its transcript",
+                  "// Wait for the worker, then show the lecture text so far",
+                  "const baseUrl = pm.collectionVariables.get('baseUrl');",
+                  "const jobId = pm.collectionVariables.get('jobId');",
+                  "const transcriptId = pm.collectionVariables.get('transcriptId');",
+                  "const started = Date.now();",
+                  "if (pm.response.code === 200) {",
                   "    const poll = () => pm.sendRequest(baseUrl + '/jobs/' + jobId, (error, res) => {",
                   "        const status = !error && res.code === 200 ? res.json().status : 'error';",
                   "        if (status === 'done') {",
-                  "            pm.sendRequest(baseUrl + '/jobs/' + jobId + '/transcript', (err, tr) => {",
+                  "            pm.sendRequest(baseUrl + '/transcripts/' + transcriptId, (err, tr) => {",
                   "                if (err || tr.code !== 200) { return console.log('Could not fetch the transcript'); }",
                   "                const t = tr.json();",
-                  "                pm.collectionVariables.set('transcript', t.text);",
-                  "                console.log('TRANSCRIPT: ' + t.text + (t.failed_chunks ? ' (' + t.failed_chunks + ' chunks failed)' : ''));",
-                  "                pm.visualizer.set('<h3>Transcript</h3><p>{{text}}</p>{{#if failed}}<p>{{failed}} chunks failed</p>{{/if}}', { text: t.text, failed: t.failed_chunks });",
+                  "                console.log('LECTURE TEXT (' + t.segments_done + '/' + t.segments_total + ' segments): ' + t.full_text);",
                   "            });",
                   "        } else if (status === 'failed' || status === 'error' || Date.now() - started > 180000) {",
-                  "            console.log('Job ' + status + ', stopped waiting. Check the worker terminal.');",
+                  "            console.log('Job ' + status + ', stopped waiting. Check: docker compose logs workers');",
                   "        } else {",
                   "            setTimeout(poll, 2000);",
                   "        }",
@@ -294,42 +311,28 @@
               }
             }
           ]
-        },
+        }
+      ]
+    },
+    {
+      "name": "Results",
+      "item": [
         {
-          "name": "C. Lecture and its segments",
+          "name": "Transcript",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/lectures/{{lectureId}}",
+              "raw": "{{baseUrl}}/transcripts/{{transcriptId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "lectures",
-                "{{lectureId}}"
+                "transcripts",
+                "{{transcriptId}}"
               ]
             },
-            "description": "Lists the segments in order with their job ids and status."
-          }
-        },
-        {
-          "name": "D. Lecture transcript",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/lectures/{{lectureId}}/transcript",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "lectures",
-                "{{lectureId}}",
-                "transcript"
-              ]
-            },
-            "description": "The text of every finished segment in seq order. Segments still processing are not included: segments_done / segments_total shows how many are in. Send again after more segments finish."
+            "description": "The lecture: full text so far, progress and segments. See the Visualize tab."
           },
           "event": [
             {
@@ -338,12 +341,118 @@
                 "type": "text/javascript",
                 "exec": [
                   "const t = pm.response.json();",
-                  "pm.test('Has text and progress', () => { pm.expect(t).to.have.property('text'); pm.expect(t).to.have.property('segments_done'); });",
-                  "pm.visualizer.set('<h3>Lecture transcript ({{done}}/{{total}} segments)</h3><p>{{text}}</p>', { text: t.text, done: t.segments_done, total: t.segments_total });"
+                  "pm.visualizer.set('<h3>{{unit}}: {{done}}/{{total}} segments</h3><p>{{text}}</p>', { unit: t.unit_id, done: t.segments_done, total: t.segments_total, text: t.full_text });"
                 ]
               }
             }
           ]
+        },
+        {
+          "name": "Transcript chunks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/transcripts/{{transcriptId}}/chunks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transcripts",
+                "{{transcriptId}}",
+                "chunks"
+              ]
+            },
+            "description": "The text chunk by chunk with its start time in the whole lecture. See the Visualize tab."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const rows = pm.response.json().map(c => ({ seq: c.seq, idx: c.idx, start: c.start_time === null ? 'waiting' : (c.start_time / 1000).toFixed(1), text: c.content }));",
+                  "pm.visualizer.set('<table><tr><th>seg</th><th>#</th><th>start s</th><th>text</th></tr>{{#each rows}}<tr><td>{{seq}}</td><td>{{idx}}</td><td>{{start}}</td><td>{{text}}</td></tr>{{/each}}</table>', { rows });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Job status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/jobs/{{jobId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "jobs",
+                "{{jobId}}"
+              ]
+            },
+            "description": "One segment's status: uploading, queued, processing, done or failed."
+          }
+        },
+        {
+          "name": "Job text",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/jobs/{{jobId}}/transcript",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "jobs",
+                "{{jobId}}",
+                "transcript"
+              ]
+            },
+            "description": "One segment's text (409 until done)."
+          }
+        },
+        {
+          "name": "Job chunks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/jobs/{{jobId}}/chunks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "jobs",
+                "{{jobId}}",
+                "chunks"
+              ]
+            },
+            "description": "One segment's chunks with timing, loudness and text (409 until done)."
+          }
+        },
+        {
+          "name": "Download chunk 0",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/jobs/{{jobId}}/chunks/0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "jobs",
+                "{{jobId}}",
+                "chunks",
+                "0"
+              ]
+            },
+            "description": "Redirects to a short-lived MinIO link; Postman follows it and returns the Opus audio. Use Send and Download to save it."
+          }
         }
       ]
     }

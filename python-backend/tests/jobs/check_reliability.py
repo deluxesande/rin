@@ -4,12 +4,17 @@ from pathlib import Path
 
 from sqlalchemy import func, update
 
-import settings
-from workers import maintenance
-from services.jobs import queue as jobs
 from services.db.engine import close_db, connection, open_db
 from services.db.models import Job
+from services.jobs.add import add_segment
+from services.jobs.get import get_job
+from services.jobs.update import MAX_ATTEMPTS, claim_job, fail_job, finish_audio_job, mark_uploaded, requeue_stale
+from services.storage import s3
+from services.transcripts.add import add_transcript
+from services.units.add import add_unit
 from tests.testdb import test_db
+from tests.teststorage import object_names, test_bucket
+from workers import maintenance
 
 
 def backdate(job_id: str, column: str, age: timedelta) -> None:
@@ -18,48 +23,55 @@ def backdate(job_id: str, column: str, age: timedelta) -> None:
         db.execute(update(Job).where(Job.id == job_id).values({column: func.now() - age}))
 
 
-folder = Path(tempfile.mkdtemp())
-settings.PROCESSED_DIR = folder / "processed"
-
-with test_db():
+with test_db(), test_bucket():
     open_db()
+    add_unit("CSC 2101", "Data Structures")
+    transcript_id = add_transcript("CSC 2101")
+    assert transcript_id is not None
+    seqs = iter(range(100))
+
+    def new_job(uploaded: bool = True, tid: str = transcript_id) -> dict:
+        job = add_segment(tid, next(seqs), ".m4a")
+        if uploaded:
+            source = Path(tempfile.mkdtemp()) / "a.m4a"
+            source.write_bytes(b"x")
+            s3.upload(source, job["object_key"], "audio/mp4")
+            mark_uploaded(job["id"])
+        return job
 
     # 1. A job whose worker died goes back in the queue, and fails after MAX_ATTEMPTS
-    job_id = jobs.add_job(folder / "a.m4a")
-    for attempt in range(1, jobs.MAX_ATTEMPTS + 1):
-        claimed = jobs.claim_job()
-        assert claimed is not None and claimed[0] == job_id
-        assert jobs.requeue_stale(900) == 0  # still fresh, left alone
-        backdate(job_id, "claimed_at", timedelta(hours=1))
-        assert jobs.requeue_stale(900) == 1
-        expected = "queued" if attempt < jobs.MAX_ATTEMPTS else "failed"
-        stale = jobs.get_job(job_id)
-        assert stale is not None and stale["status"] == expected
-    assert jobs.claim_job() is None  # a failed job is not retried
+    stuck = new_job()
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        claimed = claim_job()
+        assert claimed is not None and claimed["id"] == stuck["id"]
+        assert requeue_stale(900) == 0  # still fresh, left alone
+        backdate(stuck["id"], "claimed_at", timedelta(hours=1))
+        assert requeue_stale(900) == 1
+        expected = "queued" if attempt < MAX_ATTEMPTS else "failed"
+        status = get_job(stuck["id"])
+        assert status is not None and status["status"] == expected
+    assert claim_job() is None  # a failed job is not retried
 
-    # 2. Old finished jobs are removed with their files; fresh and queued ones stay
-    def make_done(name: str) -> tuple[str, Path, Path]:
-        upload = folder / f"{name}.m4a"
-        upload.write_bytes(b"x")
-        jid = jobs.add_job(upload)
-        jobs.claim_job()
-        out = settings.PROCESSED_DIR / jid
-        out.mkdir(parents=True)
-        (out / "0000.ogg").write_bytes(b"x")
-        jobs.add_chunks(jid, [{"idx": 0, "duration_ms": 1000, "size_bytes": 1}])
-        jobs.finish_job(jid, 1)
-        return jid, upload, out
+    # 2. Old failed jobs and abandoned uploads are removed with their files; finished, fresh and queued ones stay
+    backdate(stuck["id"], "created_at", timedelta(days=8))
+    abandoned = new_job(uploaded=False)
+    backdate(abandoned["id"], "created_at", timedelta(hours=25))
+    fresh_failed = new_job()
+    claim_job()
+    fail_job(fresh_failed["id"])
+    done = new_job()
+    claimed = claim_job()
+    assert claimed is not None and claimed["id"] == done["id"]
+    finish_audio_job(done["id"], transcript_id, claimed["seq"], 1000, [])
+    backdate(done["id"], "created_at", timedelta(days=400))
+    queued = new_job()
+    backdate(queued["id"], "created_at", timedelta(days=8))
 
-    old_id, old_upload, old_out = make_done("old")
-    fresh_id, _, fresh_out = make_done("fresh")
-    queued_id = jobs.add_job(folder / "q.m4a")
-    backdate(old_id, "created_at", timedelta(days=8))
-    backdate(queued_id, "created_at", timedelta(days=8))
-
-    maintenance.maintain(retention_days=7)
-    assert jobs.get_job(old_id) is None and not old_out.exists() and not old_upload.exists()
-    assert jobs.get_chunks(old_id) == []  # chunk rows went with the job
-    assert jobs.get_job(fresh_id) is not None and fresh_out.exists()
-    assert jobs.get_job(queued_id) is not None  # old but still waiting: never deleted
+    maintenance.maintain(failed_days=7)
+    assert get_job(stuck["id"]) is None and get_job(abandoned["id"]) is None
+    assert stuck["object_key"] not in object_names()
+    assert get_job(fresh_failed["id"]) is not None and fresh_failed["object_key"] in object_names()
+    assert get_job(done["id"]) is not None  # finished jobs are kept forever
+    assert get_job(queued["id"]) is not None  # old but still waiting: never deleted
     close_db()
 print("ok")

@@ -1,0 +1,6 @@
+.venv/
+.env
+models/
+uploads/
+processed/
+**/__pycache__/

@@ -1,3 +1,17 @@
+# LAN dev setup: docker compose --env-file .env up -d --build
+# Shared settings for the API, the workers and the setup step (same image, code mounted so changes apply live)
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  env_file: .env
+  environment:
+    # Inside Compose, services reach each other by name (the .env values point at this machine for host-side tests)
+    DATABASE_URL: postgresql://rin:${POSTGRES_PASSWORD:?set it in .env}@db:5432/rin
+    S3_ENDPOINT: minio:9000
+  volumes:
+    - .:/app
+
 services:
   db:
     image: pgvector/pgvector:pg17  # Postgres 17 + pgvector: one database for the queue and the embeddings
@@ -42,5 +56,51 @@ services:
       timeout: 3s
       retries: 10
 
+  minio:
+    # Shortcut: MinIO stopped publishing official images, so this is the Pigsty community build, pinned. Swap for R2 or a
+    # managed S3 in production (only the S3_* settings change).
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?set it in .env}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?set it in .env}
+    ports:
+      - "9000:9000"  # on the LAN: phones upload and download here with presigned URLs
+      - "127.0.0.1:9001:9001"  # web console, this machine only
+    volumes:
+      - miniodata:/data
+
+  # One-shot setup: migrations, then the bucket. The API and workers wait for it to finish.
+  setup:
+    <<: *backend
+    command: sh -c "alembic upgrade head && python -m services.storage"
+    restart: on-failure  # MinIO may still be starting on the first try
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+
+  api:
+    <<: *backend
+    command: fastapi dev main.py --host 0.0.0.0 --port 8000  # reloads on code changes
+    restart: unless-stopped
+    ports:
+      - "8000:8000"  # on the LAN: the Android client calls this directly
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  workers:
+    <<: *backend
+    # Restarts the workers on any Python change, so no worker keeps running old code
+    command: watchfiles --filter python "python -m workers" .
+    restart: unless-stopped
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  miniodata:

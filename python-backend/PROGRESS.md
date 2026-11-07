@@ -24,22 +24,33 @@
 - Transcript endpoints (done): `GET /jobs/{id}/transcript` (chunk texts joined in order, 409 until done, `failed_chunks` counted) and `GET /lectures/{id}/transcript` (finished segments in seq order plus `segments_done` / `segments_total`). Postman: request 1 and lecture request B save `jobId`, poll until done and fetch the transcript (Console / Visualize); 3 and D read them by hand. Checked end to end on a real speech clip. Restart `python -m workers` after code changes: a worker started before the Vosk swap still runs the old code.
 - Added dependencies: `webrtcvad-wheels`, `psycopg[binary,pool]`, `sqlalchemy`, `alembic`.
 
+## Done: LAN dev setup + ER data model + MinIO (2026-11-07, before the Android client)
+Decided with the principal (2026-11-07), Obsidian diagrams in `coding/Projects/Rin/Diagrams`:
+- Setup: LAN dev only, everything in Docker Compose (Postgres, MinIO, API, workers), code mounted so it reloads. Phone reaches the laptop over Wi-Fi (laptop 192.168.100.5; ufw is active, ports 8000 and 9000 must be allowed).
+- Clients (Android, later Windows and web) call FastAPI directly (no SvelteKit hop for 50 MB uploads). No auth yet: one seeded dev student owns everything.
+- Data model: the whole ER diagram (students, course_units, transcripts, note_chunks, topics, questions, topic_stats). A transcript is a lecture (replaces `lectures`); API renamed to `/transcripts`. Unit id is its code (e.g. "CSC 2101") with a name, created via `POST /units`, required on every transcript. Every upload belongs to a transcript (no standalone uploads). Existing dev rows and files are dropped (start clean). Student = id + name.
+- Storage: MinIO (S3) now instead of R2. Clients upload with a presigned URL straight to MinIO, then confirm to the API. Processed Opus chunks kept forever in MinIO; originals deleted after processing; `transcripts.audio_file_url` = the transcript's folder in the bucket. Text kept forever.
+- Each transcribed chunk is also a `note_chunks` row (source_type transcript, transcript_id added beyond the diagram, start_time = ms into the whole lecture). Segment lengths are measured by the worker; a chunk's start_time stays empty until every earlier segment is processed.
+Steps: [x] deps/settings (`minio` added) [x] schema + migration `a1f3c9d2e7b4` (applied to the dev DB) [x] storage (`services/storage/`) [x] API (one folder per resource, one file per operation) [x] worker [x] compose (running: `docker compose --env-file .env up -d --build`; MinIO is `pgsty/minio` because official images stopped; migration applied, bucket created, 10 routes live) [x] end-to-end check (real clip, 2 segments out of order: presigned upload to MinIO at the LAN IP, worker, offsets 960 / 15054 ms, full_text in order, 307 chunk download; test data removed) [x] tests (13 checks; storage checks use a throwaway bucket via `tests/teststorage.py`, so MinIO must be running) [x] docs/Postman (`API.md` rewritten; Postman: Setup 1-3, then 4 register, 5 upload to storage, 6 confirm per segment)
+Layout now: `services/<resource>/{get,add,update,delete}.py` (jobs, units, transcripts, notes), `services/storage/{s3,keys}.py`, `api/<resource>/` with the same verb files and an `__init__.py` router. `services/jobs/queue.py`, `api/uploads.py`, `api/lectures.py` removed.
+
 ## Decisions
 - Live streaming upload: dropped. Client uploads 5-10 min AAC segments.
 - Transcription: offline Vosk on CPU, no API. Gemini was tried first and removed (more accurate, but needs a key and the internet). Cheap work stays local. Hint extraction and pgvector embedding are still later.
 - Mesh of phones recording the same lecture: parked, not in scope for now.
 
 ## Next (one step at a time)
-0. Try a bigger Vosk model (or a vocabulary list) if lecture jargon needs it, and add a retry pass for chunks with NULL transcripts.
-1. Topic scoring from past papers (the diagram's paper job): needs the `topics` / `topic_stats` columns defined.
-2. Auth / per-user scoping on all endpoints (marked `# Shortcut:`).
-3. Test audio on a longer, noisier lecture, and a lecture-level timeline across segments if needed.
+1. Android client (Kotlin): record 5-10 min AAC segments, then per segment: POST /transcripts/{id}/segments, multipart POST to the upload URL (fields first, file last), POST /jobs/{id}/uploaded, poll. Phone must reach 192.168.100.5:8000 and :9000 (Docker publishes ports itself, so ufw may not block them; check from the phone).
+2. Accuracy: bigger Vosk model or a cheap text-only cleanup pass; retry pass for chunks with NULL transcripts.
+3. Topic scoring from past papers (the diagram's paper job): tables `topics`, `questions`, `topic_stats` now exist, empty.
+4. Auth / per-student scoping (dev student shortcut in `settings.DEV_STUDENT_ID`).
 
 ## Parked
 - Mesh merge of multi-phone recordings (cross-correlation, SNR pick or delay-and-sum; needs numpy/scipy). Not working on it for now.
 
 ## Known gaps (marked `# Shortcut:` in code)
-- Local `uploads/`/`processed/` assume one machine (or a shared disk); move to object storage to scale across machines.
+- No auth: one dev student owns everything; anyone on the LAN can add units.
+- MinIO runs the Pigsty community image (official images stopped); swap for R2 or managed S3 in production (only `S3_*` settings change).
 - Workers poll every second; LISTEN/NOTIFY would cut idle latency.
-- No auth or per-user scoping on `/upload`.
-- Proxy-level body size cap (`client_max_body_size 50m`) still needed.
+- `GET /units` is not paginated.
+- `S3_PUBLIC_ENDPOINT` is the laptop's Wi-Fi IP; update `.env` if it changes.
