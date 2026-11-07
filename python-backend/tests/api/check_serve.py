@@ -20,21 +20,34 @@ with test_db(), TestClient(main.app) as client:
     (settings.PROCESSED_DIR / job_id / "0000.ogg").write_bytes(b"OggS-fake")
     jobs.add_chunks(
         job_id,
-        [{"idx": 0, "duration_ms": 1234, "size_bytes": 9, "start_ms": 500, "pause_before_ms": 500, "loudness_db": -18.5}],
-    )
+        [
+            {
+                "idx": 0, "duration_ms": 1234, "size_bytes": 9, "start_ms": 500, "pause_before_ms": 500,
+                "loudness_db": -18.5, "transcript": "hello class",
+            }
+        ],
+    )  # fmt: skip
     jobs.finish_job(job_id, 1)
 
     assert client.get(f"/jobs/{job_id}/chunks").json() == [
-        {"idx": 0, "duration_ms": 1234, "size_bytes": 9, "start_ms": 500, "pause_before_ms": 500, "loudness_db": -18.5}
-    ]
+        {
+            "idx": 0, "duration_ms": 1234, "size_bytes": 9, "start_ms": 500, "pause_before_ms": 500,
+            "loudness_db": -18.5, "transcript": "hello class",
+        }
+    ]  # fmt: skip
     got = client.get(f"/jobs/{job_id}/chunks/0")
     assert got.status_code == 200 and got.content == b"OggS-fake" and got.headers["content-type"] == "audio/ogg"
     assert client.get(f"/jobs/{job_id}/chunks/5").status_code == 404  # no such chunk
     assert client.get("/jobs/not-a-uuid/chunks/0").status_code == 404
     assert client.get("/jobs/not-a-uuid/chunks").status_code == 404
 
+    # The transcript is the chunk texts joined in order, and a failed chunk is counted instead of hidden
+    assert client.get(f"/jobs/{job_id}/transcript").json() == {"text": "hello class", "failed_chunks": 0}
+    assert client.get("/jobs/not-a-uuid/transcript").status_code == 404
+
     # Results are only served once the job is done
     waiting = jobs.add_job(folder / "b.m4a")
     assert client.get(f"/jobs/{waiting}/chunks").status_code == 409
     assert client.get(f"/jobs/{waiting}/chunks/0").status_code == 404
+    assert client.get(f"/jobs/{waiting}/transcript").status_code == 409
 print("ok")

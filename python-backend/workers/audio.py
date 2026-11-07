@@ -2,6 +2,7 @@ import traceback
 from pathlib import Path
 
 import settings
+from services.ai.transcription import transcribe_all
 from services.audio.chunking import chunk_audio
 from services.audio.encoding import encode_all
 from services.jobs.queue import add_chunks, claim_job, fail_job, finish_job
@@ -20,6 +21,7 @@ def process_next() -> bool:
         out = settings.PROCESSED_DIR / job_id
         out.mkdir(parents=True, exist_ok=True)
         files = encode_all([chunk.audio for chunk in chunks], out)
+        texts = transcribe_all([chunk.audio for chunk in chunks])
         rows = [
             {
                 "idx": i,
@@ -28,8 +30,9 @@ def process_next() -> bool:
                 "start_ms": chunk.start_ms,
                 "pause_before_ms": chunk.pause_before_ms,
                 "loudness_db": chunk.loudness_db,
+                "transcript": text,
             }
-            for i, (chunk, file) in enumerate(zip(chunks, files))
+            for i, (chunk, file, text) in enumerate(zip(chunks, files, texts))
         ]
         add_chunks(job_id, rows)
         finish_job(job_id, len(chunks))

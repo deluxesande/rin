@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from services.jobs.queue import add_lecture, get_lecture
+from services.jobs.queue import add_lecture, get_lecture, get_lecture_transcript
 
 router = APIRouter(prefix="/lectures")
 
@@ -19,3 +19,11 @@ async def get_lecture_status(lecture_id: str):
     if lecture is None:
         return JSONResponse({"error": "Lecture not found"}, status_code=404)
     return lecture
+
+
+@router.get("/{lecture_id}/transcript")
+async def get_lecture_text(lecture_id: str):
+    transcript = await run_in_threadpool(get_lecture_transcript, lecture_id)
+    if transcript is None:
+        return JSONResponse({"error": "Lecture not found"}, status_code=404)
+    return transcript

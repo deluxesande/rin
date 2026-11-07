@@ -20,14 +20,17 @@
 - Lectures (done): `POST /lectures`, `GET /lectures/{id}` (segments in order with status); `/upload` takes optional `lecture_id` + `seq` (both or neither); resending a segment returns the same job. Migration `35bd77e6b58a`.
 - Speed (measured on a synthetic 10 minute segment, one core): about 4.3 s end to end, roughly 140x realtime, 102 MB peak memory. Gains came from encoding chunks by piping PCM into ffmpeg in parallel (5.2 s to 1.8 s) and resampling before filtering (1.7 s to 0.8 s). Remaining time is two ffmpeg decode/denoise passes (about 1.5 s each). Capacity is roughly 90 ten-minute segments per minute on 8 cores.
 - Audio step validated on a real 12 s clip (12:31 run on the new code): noise reduction and chunking sound good; saved start 960 ms, 960 ms cut before it, loudness -24.3 dBFS, 34 KB. Audio is considered done for now; retune `VAD_MODE`, `NOISE_REDUCTION_DB` and the Opus bitrate if longer or noisier lectures need it. Note: `python -m workers` does not auto-reload, so restart it after code changes.
+- Transcription (done): `services/ai/transcription.py` runs Vosk offline inside the audio worker on each chunk's PCM (model loaded once per process, one recognizer per chunk, one chunk at a time). Text is stored in `chunks.transcript` (NULL = that chunk failed, empty = no speech) and returned by `GET /jobs/{id}/chunks`. Model: `models/vosk-model-small-en-us-0.15` (68 MB, git-ignored; download from https://alphacephei.com/vosk/models, change with `VOSK_MODEL`); workers refuse to start if it is missing. Migration `e297b1dbcfc1`; check `tests/ai/check_transcription.py` (needs the model). Measured on the real 12 s clip: 'the lower class welcome to my youtube channel three welcome to the first class of these in the sun it begin to mechanical totally clinton engineering' (Gemini got it nearly right: weaker on jargon, no punctuation). Each worker process holds the model in RAM (8 workers x small model); a larger model needs far fewer workers.
+- Transcript endpoints (done): `GET /jobs/{id}/transcript` (chunk texts joined in order, 409 until done, `failed_chunks` counted) and `GET /lectures/{id}/transcript` (finished segments in seq order plus `segments_done` / `segments_total`). Postman: request 1 and lecture request B save `jobId`, poll until done and fetch the transcript (Console / Visualize); 3 and D read them by hand. Checked end to end on a real speech clip. Restart `python -m workers` after code changes: a worker started before the Vosk swap still runs the old code.
 - Added dependencies: `webrtcvad-wheels`, `psycopg[binary,pool]`, `sqlalchemy`, `alembic`.
 
 ## Decisions
 - Live streaming upload: dropped. Client uploads 5-10 min AAC segments.
-- Current phase is non-AI only: do the cheap work locally so later AI calls get less, smaller input and cost fewer credits. The diagram's transcription, hint extraction and pgvector embedding steps are the later AI layer.
+- Transcription: offline Vosk on CPU, no API. Gemini was tried first and removed (more accurate, but needs a key and the internet). Cheap work stays local. Hint extraction and pgvector embedding are still later.
 - Mesh of phones recording the same lecture: parked, not in scope for now.
 
 ## Next (one step at a time)
+0. Try a bigger Vosk model (or a vocabulary list) if lecture jargon needs it, and add a retry pass for chunks with NULL transcripts.
 1. Topic scoring from past papers (the diagram's paper job): needs the `topics` / `topic_stats` columns defined.
 2. Auth / per-user scoping on all endpoints (marked `# Shortcut:`).
 3. Test audio on a longer, noisier lecture, and a lecture-level timeline across segments if needed.
@@ -40,4 +43,3 @@
 - Workers poll every second; LISTEN/NOTIFY would cut idle latency.
 - No auth or per-user scoping on `/upload`.
 - Proxy-level body size cap (`client_max_body_size 50m`) still needed.
-- No `lecture_id` / segment sequence linking yet.

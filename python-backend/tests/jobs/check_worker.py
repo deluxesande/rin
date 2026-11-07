@@ -12,6 +12,9 @@ from tests.testdb import test_db
 folder = Path(tempfile.mkdtemp())
 settings.PROCESSED_DIR = folder / "processed"
 
+# A fake stands in for Vosk (no model needed), and fails on the second chunk to prove one bad chunk never fails the job
+audio_worker.transcribe_all = lambda chunks: [None if i == 1 else f"text {i}" for i in range(len(chunks))]
+
 with test_db():
     open_db()
 
@@ -41,6 +44,7 @@ with test_db():
         assert row["size_bytes"] == file.stat().st_size
         assert row["size_bytes"] < row["duration_ms"] * 32 / 5
     assert rows[0]["start_ms"] < 300 and rows[0]["pause_before_ms"] < 300  # first chunk starts at the beginning
+    assert [r["transcript"] for r in rows] == audio_worker.transcribe_all(files)  # saved in chunk order, None kept as NULL
     assert all(row["loudness_db"] < 0 for row in rows)  # WAV is 32 bytes per ms; require at least 5x smaller
     assert jobs.get_job(broken_id) == {"status": "failed", "chunks": 0}
     assert not good.exists() and broken.exists()  # finished upload removed, failed one kept

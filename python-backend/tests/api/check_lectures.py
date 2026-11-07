@@ -54,4 +54,18 @@ with test_db(), TestClient(main.app) as client:
     assert upload(client).status_code == 200
     claimed = jobs.claim_job()
     assert claimed is not None and claimed[0] == third.json()["id"]  # first one uploaded
+
+    # The lecture transcript joins finished segments in seq order and says how many are still missing
+    assert client.get(f"/lectures/{lecture}/transcript").json() == {
+        "text": "", "failed_chunks": 0, "segments_done": 0, "segments_total": 3,
+    }  # fmt: skip
+    chunk = {"duration_ms": 1, "size_bytes": 1}
+    jobs.add_chunks(second.json()["id"], [{"idx": 0, "transcript": "beta", **chunk}, {"idx": 1, "transcript": None, **chunk}])
+    jobs.add_chunks(first.json()["id"], [{"idx": 0, "transcript": "alpha", **chunk}])
+    jobs.finish_job(second.json()["id"], 2)
+    jobs.finish_job(first.json()["id"], 1)
+    assert client.get(f"/lectures/{lecture}/transcript").json() == {
+        "text": "alpha beta", "failed_chunks": 1, "segments_done": 2, "segments_total": 3,
+    }  # fmt: skip
+    assert client.get("/lectures/nope/transcript").status_code == 404
 print("ok")

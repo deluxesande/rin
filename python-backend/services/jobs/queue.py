@@ -72,7 +72,7 @@ def claim_job(kind: str = "audio") -> tuple[str, str] | None:
 
 
 def add_chunks(job_id: str, rows: list[dict]) -> None:
-    # Each row has the chunk columns (idx, duration_ms, size_bytes, start_ms, pause_before_ms, loudness_db); one round trip
+    # Each row has the chunk columns (idx, duration_ms, size_bytes, start_ms, pause_before_ms, loudness_db, transcript); one round trip
     with connection() as db:
         db.execute(insert(Chunk), [{"job_id": job_id, **row} for row in rows])
 
@@ -114,13 +114,16 @@ def expire_jobs(days: int) -> list[tuple[str, str]]:
 
 def get_chunks(job_id: str) -> list[dict]:
     stmt = (
-        select(Chunk.idx, Chunk.duration_ms, Chunk.size_bytes, Chunk.start_ms, Chunk.pause_before_ms, Chunk.loudness_db)
+        select(
+            Chunk.idx, Chunk.duration_ms, Chunk.size_bytes, Chunk.start_ms, Chunk.pause_before_ms, Chunk.loudness_db,
+            Chunk.transcript,
+        )
         .where(Chunk.job_id == job_id)
         .order_by(Chunk.idx)
-    )
+    )  # fmt: skip
     with connection() as db:
         rows = db.execute(stmt).all()
-    keys = ["idx", "duration_ms", "size_bytes", "start_ms", "pause_before_ms", "loudness_db"]
+    keys = ["idx", "duration_ms", "size_bytes", "start_ms", "pause_before_ms", "loudness_db", "transcript"]
     return [dict(zip(keys, r)) for r in rows]
 
 
@@ -130,3 +133,25 @@ def get_job(job_id: str) -> dict | None:
     with connection() as db:
         row = db.execute(select(Job.status, Job.chunks).where(Job.id == job_id)).first()
     return {"status": row[0], "chunks": row[1]} if row else None
+
+
+def join_transcripts(texts: list[str | None]) -> dict:
+    # Chunks in order; one that failed (None) is skipped and counted, one with no speech ("") adds nothing
+    return {"text": " ".join(t for t in texts if t), "failed_chunks": sum(t is None for t in texts)}
+
+
+def get_lecture_transcript(lecture_id: str) -> dict | None:
+    # The text of every finished segment in order, plus how many segments are done, so a client can show progress
+    lecture = get_lecture(lecture_id)
+    if lecture is None:
+        return None
+    stmt = (
+        select(Chunk.transcript)
+        .join(Job, Job.id == Chunk.job_id)
+        .where(Job.lecture_id == lecture_id, Job.status == "done")
+        .order_by(Job.seq, Chunk.idx)
+    )
+    with connection() as db:
+        texts = [r[0] for r in db.execute(stmt).all()]
+    done = sum(s["status"] == "done" for s in lecture["segments"])
+    return {**join_transcripts(texts), "segments_done": done, "segments_total": len(lecture["segments"])}

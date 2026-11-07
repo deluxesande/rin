@@ -3,7 +3,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
 import settings
-from services.jobs.queue import get_chunks, get_job
+from services.jobs.queue import get_chunks, get_job, join_transcripts
 
 router = APIRouter(prefix="/jobs")
 
@@ -24,6 +24,17 @@ async def get_job_chunks(job_id: str):
     if job["status"] != "done":
         return JSONResponse({"error": "Job is not finished yet"}, status_code=409)
     return await run_in_threadpool(get_chunks, job_id)
+
+
+@router.get("/{job_id}/transcript")
+async def get_job_transcript(job_id: str):
+    job = await run_in_threadpool(get_job, job_id)
+    if job is None:
+        return JSONResponse({"error": "Job not found"}, status_code=404)
+    if job["status"] != "done":
+        return JSONResponse({"error": "Job is not finished yet"}, status_code=409)
+    chunks = await run_in_threadpool(get_chunks, job_id)
+    return join_transcripts([c["transcript"] for c in chunks])
 
 
 @router.get("/{job_id}/chunks/{idx}")

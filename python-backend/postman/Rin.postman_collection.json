@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Rin API",
-    "description": "Run the API first: uv run --env-file .env fastapi dev main.py. Run the workers too: uv run --env-file .env python -m workers.",
+    "description": "Run the API first: uv run --env-file .env fastapi dev main.py. Run the workers too: uv run --env-file .env python -m workers. The workers transcribe each chunk offline with Vosk, so the model folder models/vosk-model-small-en-us-0.15 must exist. Just send 1. Upload audio: its test script saves {{jobId}}, waits for the job to finish, then fetches the transcript (see the Console, and the Visualize tab of requests 3 and 4). Requests 2 to 5 reuse {{jobId}} to inspect the same job by hand.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -15,6 +15,10 @@
     },
     {
       "key": "lectureId",
+      "value": ""
+    },
+    {
+      "key": "transcript",
       "value": ""
     }
   ],
@@ -43,7 +47,7 @@
             }
           ]
         },
-        "description": "Pick an audio file in the Body tab (.m4a .aac .mp3 .ogg .opus .wav, up to 50 MB). The job id is saved automatically."
+        "description": "Pick a real audio file in the Body tab (.m4a .aac .mp3 .ogg .opus .wav, up to 50 MB; a few minutes of speech is enough). After the upload the test script saves {{jobId}}, waits for the job to finish and fetches its transcript: open the Console (bottom left) or the Visualize tab to read it."
       },
       "event": [
         {
@@ -51,8 +55,32 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "// Remember the job id so the next requests can use {{jobId}}",
-              "if (pm.response.code === 200) { pm.collectionVariables.set('jobId', pm.response.json().id); }"
+              "// Link upload -> transcript: remember the job, wait until it is done, then fetch the text",
+              "const jobId = pm.response.code === 200 ? pm.response.json().id : null;",
+              "if (jobId) {",
+              "    pm.collectionVariables.set('jobId', jobId);",
+              "    pm.collectionVariables.unset('transcript');",
+              "    const baseUrl = pm.collectionVariables.get('baseUrl');",
+              "    const started = Date.now();",
+              "    // Poll the job every 2 s (up to 3 min), then fetch its transcript",
+              "    const poll = () => pm.sendRequest(baseUrl + '/jobs/' + jobId, (error, res) => {",
+              "        const status = !error && res.code === 200 ? res.json().status : 'error';",
+              "        if (status === 'done') {",
+              "            pm.sendRequest(baseUrl + '/jobs/' + jobId + '/transcript', (err, tr) => {",
+              "                if (err || tr.code !== 200) { return console.log('Could not fetch the transcript'); }",
+              "                const t = tr.json();",
+              "                pm.collectionVariables.set('transcript', t.text);",
+              "                console.log('TRANSCRIPT: ' + t.text + (t.failed_chunks ? ' (' + t.failed_chunks + ' chunks failed)' : ''));",
+              "                pm.visualizer.set('<h3>Transcript</h3><p>{{text}}</p>{{#if failed}}<p>{{failed}} chunks failed</p>{{/if}}', { text: t.text, failed: t.failed_chunks });",
+              "            });",
+              "        } else if (status === 'failed' || status === 'error' || Date.now() - started > 180000) {",
+              "            console.log('Job ' + status + ', stopped waiting. Check the worker terminal.');",
+              "        } else {",
+              "            setTimeout(poll, 2000);",
+              "        }",
+              "    });",
+              "    poll();",
+              "}"
             ]
           }
         }
@@ -73,11 +101,42 @@
             "{{jobId}}"
           ]
         },
-        "description": "Send repeatedly until status is done (queued, processing, done or failed)."
+        "description": "Send repeatedly until status is done (queued, processing, done or failed). If it says failed, read the worker terminal for the error."
       }
     },
     {
-      "name": "3. List chunks",
+      "name": "3. Transcript",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/jobs/{{jobId}}/transcript",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs",
+            "{{jobId}}",
+            "transcript"
+          ]
+        },
+        "description": "The whole job's text, chunks joined in order. 409 until the job is done. failed_chunks counts chunks whose transcription failed (see the worker log). The Visualize tab shows it as text."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Transcript has text', () => { pm.expect(pm.response.json()).to.have.property('text'); });",
+              "pm.visualizer.set('<h3>Transcript</h3><p>{{text}}</p>{{#if failed}}<p>{{failed}} chunks failed</p>{{/if}}', { text: pm.response.json().text, failed: pm.response.json().failed_chunks });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. List chunks",
       "request": {
         "method": "GET",
         "header": [],
@@ -92,11 +151,28 @@
             "chunks"
           ]
         },
-        "description": "Only works once the job is done (409 before that)."
-      }
+        "description": "Only works once the job is done (409 before that). Each chunk has start_ms (where it begins in the original), pause_before_ms, loudness_db and transcript. transcript is the text Vosk heard (lowercase, no punctuation); \"\" means no speech, null means the transcription call failed (see the worker log). The Visualize tab shows the chunks as a table with the full text joined."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Check the shape, and show the chunks as a table in the Visualize tab",
+              "const chunks = pm.response.json();",
+              "pm.test('Chunks have a transcript field', () => { pm.expect(chunks).to.be.an('array').that.is.not.empty; chunks.forEach(c => pm.expect(c).to.have.property('transcript')); });",
+              "pm.test('No chunk failed transcription', () => { pm.expect(chunks.filter(c => c.transcript === null).map(c => c.idx)).to.eql([]); });",
+              "const rows = chunks.map(c => ({ idx: c.idx, start: (c.start_ms / 1000).toFixed(1), seconds: (c.duration_ms / 1000).toFixed(1), text: c.transcript === null ? '(failed)' : c.transcript }));",
+              "const full = chunks.map(c => c.transcript || '').join(' ').trim();",
+              "pm.visualizer.set('<table><tr><th>#</th><th>start s</th><th>length s</th><th>transcript</th></tr>{{#each rows}}<tr><td>{{idx}}</td><td>{{start}}</td><td>{{seconds}}</td><td>{{text}}</td></tr>{{/each}}</table><h3>Full text</h3><p>{{full}}</p>', { rows, full });"
+            ]
+          }
+        }
+      ]
     },
     {
-      "name": "4. Download chunk 0",
+      "name": "5. Download chunk 0",
       "request": {
         "method": "GET",
         "header": [],
@@ -160,7 +236,7 @@
                 "upload"
               ]
             },
-            "description": "Pick an audio file, and set seq to the segment position. Segments can arrive in any order; resending the same seq returns the same job.",
+            "description": "Pick an audio file, and set seq to the segment position. Segments can arrive in any order; resending the same seq returns the same job. Like request 1, the test script saves {{jobId}}, waits for this segment to finish and fetches its transcript (Console / Visualize).",
             "body": {
               "mode": "formdata",
               "formdata": [
@@ -181,7 +257,43 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Link upload -> transcript for this segment",
+                  "const jobId = pm.response.code === 200 ? pm.response.json().id : null;",
+                  "if (jobId) {",
+                  "    pm.collectionVariables.set('jobId', jobId);",
+                  "    pm.collectionVariables.unset('transcript');",
+                  "    const baseUrl = pm.collectionVariables.get('baseUrl');",
+                  "    const started = Date.now();",
+                  "    // Poll the job every 2 s (up to 3 min), then fetch its transcript",
+                  "    const poll = () => pm.sendRequest(baseUrl + '/jobs/' + jobId, (error, res) => {",
+                  "        const status = !error && res.code === 200 ? res.json().status : 'error';",
+                  "        if (status === 'done') {",
+                  "            pm.sendRequest(baseUrl + '/jobs/' + jobId + '/transcript', (err, tr) => {",
+                  "                if (err || tr.code !== 200) { return console.log('Could not fetch the transcript'); }",
+                  "                const t = tr.json();",
+                  "                pm.collectionVariables.set('transcript', t.text);",
+                  "                console.log('TRANSCRIPT: ' + t.text + (t.failed_chunks ? ' (' + t.failed_chunks + ' chunks failed)' : ''));",
+                  "                pm.visualizer.set('<h3>Transcript</h3><p>{{text}}</p>{{#if failed}}<p>{{failed}} chunks failed</p>{{/if}}', { text: t.text, failed: t.failed_chunks });",
+                  "            });",
+                  "        } else if (status === 'failed' || status === 'error' || Date.now() - started > 180000) {",
+                  "            console.log('Job ' + status + ', stopped waiting. Check the worker terminal.');",
+                  "        } else {",
+                  "            setTimeout(poll, 2000);",
+                  "        }",
+                  "    });",
+                  "    poll();",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "C. Lecture and its segments",
@@ -200,6 +312,38 @@
             },
             "description": "Lists the segments in order with their job ids and status."
           }
+        },
+        {
+          "name": "D. Lecture transcript",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lectures/{{lectureId}}/transcript",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lectures",
+                "{{lectureId}}",
+                "transcript"
+              ]
+            },
+            "description": "The text of every finished segment in seq order. Segments still processing are not included: segments_done / segments_total shows how many are in. Send again after more segments finish."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const t = pm.response.json();",
+                  "pm.test('Has text and progress', () => { pm.expect(t).to.have.property('text'); pm.expect(t).to.have.property('segments_done'); });",
+                  "pm.visualizer.set('<h3>Lecture transcript ({{done}}/{{total}} segments)</h3><p>{{text}}</p>', { text: t.text, done: t.segments_done, total: t.segments_total });"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

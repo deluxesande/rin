@@ -2,6 +2,7 @@ import multiprocessing
 import os
 import time
 
+from services.ai.transcription import check_config
 from services.db.engine import open_db
 from workers import audio
 from workers.maintenance import maintain
@@ -14,6 +15,7 @@ HANDLERS = [audio.process_next]
 
 
 def run_worker() -> None:
+    check_config()
     open_db()
     last_maintenance = 0.0
     while True:

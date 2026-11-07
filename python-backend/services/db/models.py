@@ -50,3 +50,4 @@ class Chunk(Base):
     start_ms: Mapped[int] = mapped_column(Integer, server_default="0")  # where it begins in the original recording
     pause_before_ms: Mapped[int] = mapped_column(Integer, server_default="0")  # silence cut out before it
     loudness_db: Mapped[float] = mapped_column(Float, server_default="0")  # average level (dBFS) before levelling
+    transcript: Mapped[str | None] = mapped_column(Text)  # empty when no speech was heard, NULL when transcription failed
