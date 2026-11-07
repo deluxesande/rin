@@ -18,10 +18,15 @@ with test_db(), TestClient(main.app) as client:
     jobs.claim_job()
     (settings.PROCESSED_DIR / job_id).mkdir(parents=True)
     (settings.PROCESSED_DIR / job_id / "0000.ogg").write_bytes(b"OggS-fake")
-    jobs.add_chunks(job_id, [(0, 1234, 9)])
+    jobs.add_chunks(
+        job_id,
+        [{"idx": 0, "duration_ms": 1234, "size_bytes": 9, "start_ms": 500, "pause_before_ms": 500, "loudness_db": -18.5}],
+    )
     jobs.finish_job(job_id, 1)
 
-    assert client.get(f"/jobs/{job_id}/chunks").json() == [{"idx": 0, "duration_ms": 1234, "size_bytes": 9}]
+    assert client.get(f"/jobs/{job_id}/chunks").json() == [
+        {"idx": 0, "duration_ms": 1234, "size_bytes": 9, "start_ms": 500, "pause_before_ms": 500, "loudness_db": -18.5}
+    ]
     got = client.get(f"/jobs/{job_id}/chunks/0")
     assert got.status_code == 200 and got.content == b"OggS-fake" and got.headers["content-type"] == "audio/ogg"
     assert client.get(f"/jobs/{job_id}/chunks/5").status_code == 404  # no such chunk

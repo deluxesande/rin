@@ -39,7 +39,9 @@ with test_db():
     assert [r["idx"] for r in rows] == list(range(len(files)))
     for row, file in zip(rows, files):
         assert row["size_bytes"] == file.stat().st_size
-        assert row["size_bytes"] < row["duration_ms"] * 32 / 5  # WAV is 32 bytes per ms; require at least 5x smaller
+        assert row["size_bytes"] < row["duration_ms"] * 32 / 5
+    assert rows[0]["start_ms"] < 300 and rows[0]["pause_before_ms"] < 300  # first chunk starts at the beginning
+    assert all(row["loudness_db"] < 0 for row in rows)  # WAV is 32 bytes per ms; require at least 5x smaller
     assert jobs.get_job(broken_id) == {"status": "failed", "chunks": 0}
     assert not good.exists() and broken.exists()  # finished upload removed, failed one kept
     close_db()

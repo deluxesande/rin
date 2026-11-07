@@ -5,14 +5,49 @@ from uuid import UUID
 from sqlalchemy import case, delete, func, insert, select, update
 
 from services.db.engine import connection
-from services.db.models import Chunk, Job
+from services.db.models import Chunk, Job, Lecture
 
 MAX_ATTEMPTS = 3  # a job that keeps killing its worker is failed instead of retried forever
 
 
-def add_job(path: Path, kind: str = "audio") -> str:
+def valid_uuid(value: str) -> bool:
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def add_lecture() -> str:
     with connection() as db:
-        return db.execute(insert(Job).values(kind=kind, path=str(path)).returning(Job.id)).scalar_one()
+        return db.execute(insert(Lecture).returning(Lecture.id)).scalar_one()
+
+
+def get_lecture(lecture_id: str) -> dict | None:
+    # The lecture and its segments in order, so a client can see what has arrived and what is done
+    if not valid_uuid(lecture_id):
+        return None
+    with connection() as db:
+        if db.execute(select(Lecture.id).where(Lecture.id == lecture_id)).first() is None:
+            return None
+        rows = db.execute(
+            select(Job.seq, Job.id, Job.status).where(Job.lecture_id == lecture_id).order_by(Job.seq)
+        ).all()
+    return {"id": lecture_id, "segments": [{"seq": r[0], "job_id": r[1], "status": r[2]} for r in rows]}
+
+
+def find_segment(lecture_id: str, seq: int) -> str | None:
+    # The job already created for this segment, if any (a client retry sends the same segment again)
+    if not valid_uuid(lecture_id):
+        return None
+    with connection() as db:
+        return db.execute(select(Job.id).where(Job.lecture_id == lecture_id, Job.seq == seq)).scalar_one_or_none()
+
+
+def add_job(path: Path, kind: str = "audio", lecture_id: str | None = None, seq: int | None = None) -> str:
+    stmt = insert(Job).values(kind=kind, path=str(path), lecture_id=lecture_id, seq=seq).returning(Job.id)
+    with connection() as db:
+        return db.execute(stmt).scalar_one()
 
 
 def claim_job(kind: str = "audio") -> tuple[str, str] | None:
@@ -36,13 +71,10 @@ def claim_job(kind: str = "audio") -> tuple[str, str] | None:
     return (row[0], row[1]) if row else None
 
 
-def add_chunks(job_id: str, rows: list[tuple[int, int, int]]) -> None:
-    # rows are (idx, duration_ms, size_bytes), saved in one round trip
+def add_chunks(job_id: str, rows: list[dict]) -> None:
+    # Each row has the chunk columns (idx, duration_ms, size_bytes, start_ms, pause_before_ms, loudness_db); one round trip
     with connection() as db:
-        db.execute(
-            insert(Chunk),
-            [{"job_id": job_id, "idx": i, "duration_ms": d, "size_bytes": s} for i, d, s in rows],
-        )
+        db.execute(insert(Chunk), [{"job_id": job_id, **row} for row in rows])
 
 
 def finish_job(job_id: str, chunks: int) -> None:
@@ -81,16 +113,19 @@ def expire_jobs(days: int) -> list[tuple[str, str]]:
 
 
 def get_chunks(job_id: str) -> list[dict]:
-    stmt = select(Chunk.idx, Chunk.duration_ms, Chunk.size_bytes).where(Chunk.job_id == job_id).order_by(Chunk.idx)
+    stmt = (
+        select(Chunk.idx, Chunk.duration_ms, Chunk.size_bytes, Chunk.start_ms, Chunk.pause_before_ms, Chunk.loudness_db)
+        .where(Chunk.job_id == job_id)
+        .order_by(Chunk.idx)
+    )
     with connection() as db:
         rows = db.execute(stmt).all()
-    return [{"idx": r[0], "duration_ms": r[1], "size_bytes": r[2]} for r in rows]
+    keys = ["idx", "duration_ms", "size_bytes", "start_ms", "pause_before_ms", "loudness_db"]
+    return [dict(zip(keys, r)) for r in rows]
 
 
 def get_job(job_id: str) -> dict | None:
-    try:
-        UUID(job_id)
-    except ValueError:
+    if not valid_uuid(job_id):
         return None
     with connection() as db:
         row = db.execute(select(Job.status, Job.chunks).where(Job.id == job_id)).first()

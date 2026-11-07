@@ -1,0 +1,7 @@
+# Use this workspace to collaborate
+workspace:
+  id: b412fab2-bdb7-4dfe-86ed-478eaec056f4
+
+localResources:
+  collections:
+    - ../python-backend/postman/Rin.postman_collection.json

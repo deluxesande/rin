@@ -15,11 +15,18 @@ lecture = folder / "lecture.wav"
 (speech + silence + speech + silence + speech).export(lecture, format="wav")  # 9 s
 chunks = chunk_audio(lecture, chunk_ms=5000)
 assert len(chunks) == 2
-assert all(len(c) <= 5000 for c in chunks)
-assert 6000 < sum(len(c) for c in chunks) < 8000  # silence removed
-assert all((c.frame_rate, c.channels, c.sample_width) == (16_000, 1, 2) for c in chunks)
+assert all(len(c.audio) <= 5000 for c in chunks)
+assert 6000 < sum(len(c.audio) for c in chunks) < 8000  # silence removed
+assert all((c.audio.frame_rate, c.audio.channels, c.audio.sample_width) == (16_000, 1, 2) for c in chunks)
 
-# 2. A recording with no speech gives no chunks
+# 2. Each chunk knows where it sits and how it sounded
+first, second = chunks
+assert first.start_ms < 300 and first.pause_before_ms < 300  # speech starts at the very beginning
+assert 6500 <= second.start_ms <= 7100  # the third burst starts at 7 s (minus padding)
+assert 900 <= second.pause_before_ms <= 1500  # about the 1.5 s of silence cut out before it (minus padding)
+assert all(-30 < c.loudness_db < -5 for c in chunks)  # the stand-in speech is around -15 dBFS
+
+# 3. A recording with no speech gives no chunks
 empty = folder / "empty.wav"
 silence.export(empty, format="wav")
 assert chunk_audio(empty) == []

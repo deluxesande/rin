@@ -12,6 +12,10 @@
     {
       "key": "jobId",
       "value": ""
+    },
+    {
+      "key": "lectureId",
+      "value": ""
     }
   ],
   "item": [
@@ -110,6 +114,94 @@
         },
         "description": "Use Send and Download in Postman to save the .ogg file, then play it."
       }
+    },
+    {
+      "name": "Lectures (segments in order)",
+      "item": [
+        {
+          "name": "A. Create lecture",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lectures",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lectures"
+              ]
+            },
+            "description": "Creates a lecture and saves its id. Use it to upload a lecture in several segments."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('lectureId', pm.response.json().id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B. Upload segment (set seq 0, 1, 2...)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/upload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "upload"
+              ]
+            },
+            "description": "Pick an audio file, and set seq to the segment position. Segments can arrive in any order; resending the same seq returns the same job.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "lecture_id",
+                  "value": "{{lectureId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "seq",
+                  "value": "0",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "C. Lecture and its segments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/lectures/{{lectureId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lectures",
+                "{{lectureId}}"
+              ]
+            },
+            "description": "Lists the segments in order with their job ids and status."
+          }
+        }
+      ]
     }
   ]
 }

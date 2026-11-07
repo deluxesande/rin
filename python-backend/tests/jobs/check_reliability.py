@@ -46,7 +46,7 @@ with test_db():
         out = settings.PROCESSED_DIR / jid
         out.mkdir(parents=True)
         (out / "0000.ogg").write_bytes(b"x")
-        jobs.add_chunks(jid, [(0, 1000, 1)])
+        jobs.add_chunks(jid, [{"idx": 0, "duration_ms": 1000, "size_bytes": 1}])
         jobs.finish_job(jid, 1)
         return jid, upload, out
 

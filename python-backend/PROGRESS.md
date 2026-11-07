@@ -15,6 +15,9 @@
 - Run: API `uv run --env-file .env fastapi dev main.py`, workers `uv run --env-file .env python -m workers`. Tests: `sh tests/run_all.sh` (each check uses a throwaway database).
 - Serving: `GET /jobs/{id}/chunks` (list, only when done, else 409) and `GET /jobs/{id}/chunks/{idx}` (streams the Opus file; only chunks listed in the DB are served).
 - Reliability: claims record `claimed_at` and `attempts`; workers run `maintain()` every 60 s: jobs stuck `processing` over 15 min are requeued (failed after 3 attempts), and finished jobs older than 7 days are deleted with their files. The original upload is deleted once processing succeeds (kept for failed jobs until they expire). Checks: `tests/check_{serve,reliability}.py`.
+- Audio cleaning (done): ffmpeg decodes, cuts rumble and mains hum (24 dB/octave high-pass), then `afftdn` removes steady noise using a noise floor measured per recording (about 12 dB cut on synthetic hiss; tracking mode was tried and cancelled the effect). Tuned on synthetic audio only.
+- Per-chunk data (done): `start_ms` in the original, `pause_before_ms` (silence cut before it), `loudness_db`. `chunk_audio` returns `SpeechChunk` objects.
+- Lectures (done): `POST /lectures`, `GET /lectures/{id}` (segments in order with status); `/upload` takes optional `lecture_id` + `seq` (both or neither); resending a segment returns the same job. Migration `35bd77e6b58a`.
 - Added dependencies: `webrtcvad-wheels`, `psycopg[binary,pool]`, `sqlalchemy`, `alembic`.
 
 ## Decisions
@@ -23,10 +26,9 @@
 - Mesh of phones recording the same lecture: parked, not in scope for now.
 
 ## Next (one step at a time, non-AI; audio first, lectures and notes later)
-1. Real speech sample: validate speech detection and Opus bitrate on a real lecture clip (needs a clip from you).
-2. Noise reduction for poor classroom audio (non-AI, e.g. ffmpeg `afftdn`).
-3. Lecture linking: `lecture_id` + segment sequence so 5-10 min pieces can be ordered.
-4. Auth / per-user scoping on all endpoints (marked `# Shortcut:`).
+1. Real lecture clip: listen to the chunks, retune `VAD_MODE`, `NOISE_REDUCTION_DB`, Opus bitrate (needs a clip from you). Then the AI handoff experiment: cost and accuracy with and without each step.
+2. Auth / per-user scoping on all endpoints (marked `# Shortcut:`).
+3. Lecture-level timeline (segment durations) if the AI step needs absolute positions across segments.
 
 ## Parked
 - Mesh merge of multi-phone recordings (cross-correlation, SNR pick or delay-and-sum; needs numpy/scipy). Not working on it for now.

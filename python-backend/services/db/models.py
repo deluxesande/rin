@@ -1,12 +1,20 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text, func, text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class Lecture(Base):
+    # One lecture, uploaded as several 5-10 minute segments (see Job.seq)
+    __tablename__ = "lectures"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, server_default=text("gen_random_uuid()"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Job(Base):
@@ -20,9 +28,16 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    # Which lecture this segment belongs to, and its position (0, 1, 2...). Both empty for a standalone recording.
+    lecture_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("lectures.id", ondelete="CASCADE"))
+    seq: Mapped[int | None] = mapped_column(Integer)
 
     # Partial index: claiming stays fast however many finished jobs pile up
-    __table_args__ = (Index("jobs_queued", "kind", "created_at", postgresql_where=text("status = 'queued'")),)
+    # Unique, so a retried upload of the same segment can never create a second job
+    __table_args__ = (
+        Index("jobs_queued", "kind", "created_at", postgresql_where=text("status = 'queued'")),
+        Index("jobs_lecture_seq", "lecture_id", "seq", unique=True),
+    )
 
 
 class Chunk(Base):
@@ -32,3 +47,6 @@ class Chunk(Base):
     idx: Mapped[int] = mapped_column(Integer, primary_key=True)
     duration_ms: Mapped[int] = mapped_column(Integer)
     size_bytes: Mapped[int] = mapped_column(Integer)
+    start_ms: Mapped[int] = mapped_column(Integer, server_default="0")  # where it begins in the original recording
+    pause_before_ms: Mapped[int] = mapped_column(Integer, server_default="0")  # silence cut out before it
+    loudness_db: Mapped[float] = mapped_column(Float, server_default="0")  # average level (dBFS) before levelling

@@ -24,8 +24,17 @@ def process_next() -> bool:
         rows = []
         for i, chunk in enumerate(chunks):
             file = out / f"{i:04d}.ogg"
-            chunk.export(file, **CHUNK_EXPORT)
-            rows.append((i, len(chunk), file.stat().st_size))
+            chunk.audio.export(file, **CHUNK_EXPORT)
+            rows.append(
+                {
+                    "idx": i,
+                    "duration_ms": len(chunk.audio),
+                    "size_bytes": file.stat().st_size,
+                    "start_ms": chunk.start_ms,
+                    "pause_before_ms": chunk.pause_before_ms,
+                    "loudness_db": chunk.loudness_db,
+                }
+            )
         add_chunks(job_id, rows)
         finish_job(job_id, len(chunks))
         # The original upload is no longer needed. Failed jobs keep theirs until they expire.
