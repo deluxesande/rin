@@ -24,7 +24,8 @@ Run it: `docker compose --env-file .env up -d --build` starts Postgres, MinIO, t
 
 ## Conventions
 
-- **No auth yet.** Every endpoint is open, and every transcript belongs to one seeded dev student (marked `# Shortcut:` in the code). LAN only.
+- **Authentication:** all resource endpoints require `Authorization: Bearer <JWT>` from Better Auth (port 3000). Missing, expired or invalid credentials return `401 {"error": "..."}`. Dev headers (`Authorization: Dev <UUID>`) work only with explicit `AUTH_ALLOW_INSECURE_DEV=true`; never enable this on an untrusted network.
+- **Ownership:** transcript reads, chunk reads and segment creation require the caller to own the transcript. Every job endpoint (status, chunks, text, download and upload confirmation) requires ownership of its transcript, except paper jobs, which are shared by signed-in students. Unknown and foreign objects both return 404. Units are shared by signed-in students.
 - **IDs:** transcripts and jobs are UUIDs; a malformed id gets the same 404 as an unknown one. Units are identified by their code (e.g. `CSC 2101`), stored in one spelling: upper case, single spaces. `csc  2101` and `CSC 2101` are the same unit everywhere.
 - **Errors** are `{"error": "<sentence>"}` with a status code. FastAPI's own validation (a missing or wrongly typed JSON field) returns `422` with FastAPI's standard body.
 - **Job statuses:** `uploading` (registered, file not confirmed yet), `queued`, `processing`, `done`, `failed`.
@@ -70,6 +71,13 @@ Add a course unit. Every transcript must belong to one.
 
 ## Transcripts (lectures)
 
+### `GET /transcripts`
+
+Lists only the caller's transcripts, newest `created_at` first (id breaks ties).
+Query: `limit` defaults to 50, range 1–100; `offset` defaults to 0, minimum 0. Invalid pagination returns 422.
+Response `200`: `[{"id":"<UUID>","unit_id":"CSC 2101","title":null,"created_at":"<ISO timestamp>","finished_at":null}]`.
+An empty page returns `[]`. Text-job status is excluded from audio segment progress in transcript detail.
+
 ### `POST /transcripts`
 
 Start a lecture.
@@ -78,7 +86,7 @@ Start a lecture.
 
 **Checks:** the unit must exist, else `404 {"error": "Unit not found"}`.
 
-**What it changes:** inserts a transcript owned by the dev student, with an empty `full_text` and `audio_file_url` set to its folder in storage (`s3://rin/transcripts/<id>/`).
+**What it changes:** inserts a transcript owned by the authenticated student, with an empty `full_text` and `audio_file_url` set to its folder in storage (`s3://rin/transcripts/<id>/`).
 
 **Response `201`:** `{"id": "<transcript_id>"}`.
 
@@ -92,7 +100,7 @@ Register one segment of the lecture and get the form to upload it straight to st
 
 1. Suffix must be `.aac .m4a .mp3 .ogg .opus .wav`, else `400 {"error": "Please upload an audio file"}`.
 2. `seq` must be `0`-`499`, else `400`.
-3. The transcript must exist, else `404 {"error": "Transcript not found"}`.
+3. The transcript must exist and belong to the caller, else `404 {"error": "Transcript not found"}`.
 
 **What it changes:** creates a job with status `uploading` and an upload key `uploads/<job_id><suffix>`. If this transcript already has a job for that `seq`, that job is returned instead; the database enforces one job per transcript and seq, so a client can safely retry.
 
@@ -227,3 +235,100 @@ Download one processed chunk.
 **Response `307`:** a redirect to a short-lived (60 minute) storage link for `transcripts/<transcript_id>/<seq>/<idx>.ogg`; the audio comes from storage, not through the API. Most HTTP clients follow it automatically and get `audio/ogg` (Opus, 24 kbps, 16 kHz mono).
 
 **Errors:** `404 {"error": "Chunk not found"}` if the job doesn't exist or has no such chunk (including before `done`). A non-integer `idx` gives `422`.
+
+## Past papers and topics
+
+All endpoints below require `Authorization: Bearer <JWT>` (or the explicit Dev header in development).
+Papers and topics are shared across signed-in students for a unit; uploading does not make a paper private.
+Missing or invalid authentication returns `401 {"error":"..."}`. Validation errors for malformed fields or pagination return `422`.
+
+### `POST /papers`
+
+JSON: `{"unit_id":"CSC 2101","year":2025,"filename":"exam.pdf"}`.
+Unit codes are normalized; filenames must end in `.pdf` (case-insensitive), be 1–255 characters and contain no NUL.
+Year must be 1990 through the current UTC year plus one. `unit_id` must be 1–100 characters.
+Returns `201 {"paper_id":"<uuid>","job_id":"<uuid>","upload":{"url":"...","fields":{...}}}`.
+Send all signed fields, then the PDF as the final multipart `file` field to the upload URL.
+The policy allows 1 byte through `MAX_PAPER_BYTES` (20 MiB); its expiry is 30 minutes.
+Keys are server-generated as `papers/<job_id>.pdf`; the supplied filename is only the paper title.
+Then call the existing `POST /jobs/{job_id}/uploaded`, which queues the paper job. Poll `GET /jobs/{job_id}`.
+The worker checks size and PDF signature, extracts questions and topics, embeds questions and refreshes topic statistics.
+Errors: `400` for non-PDF filename or out-of-range year; `404` for an unknown unit. Worker errors set job status to `failed`.
+Each POST creates a new paper; clients should retain the returned IDs instead of repeating registration.
+PDFs and paper jobs are retained, including failures; failed-paper cleanup is not automatic.
+
+### `GET /papers?unit_id=CSC%202101`
+
+Returns an array of `{id, year, title, created_at, job_id, status}`, newest year first, then newest upload.
+`limit` defaults to 50 (1–100); `offset` defaults to 0 (nonnegative). Unknown units return `[]`.
+Status is `uploading`, `queued`, `processing`, `done` or `failed` (null only if the paper has no job).
+
+### `GET /topics?unit_id=CSC%202101`
+
+Returns an array of `{id, name, description, frequency, likely_score, lecturer_hint_count, question_count}`,
+ranked by decreasing score, then name. `limit` defaults to 50 (1–100); `offset` defaults to 0. Unknown units return `[]`.
+`frequency` counts distinct papers containing the topic, not the number of questions.
+The score is bounded to 0–1: 50% share of unit papers, 30% recency-weighted share of papers,
+10% share of question marks and 10% lecturer hints (saturating at five hints).
+A paper's recency weight is `1 / (1 + max(current_year - paper_year, 0))`; denominators include all registered unit papers.
+Empty denominators contribute zero. Scores are recomputed after paper extraction or lecture hint changes.
+Scores are ranking heuristics, not exam probabilities. Descriptions may be null.
+
+### `GET /topics/{topic_id}`
+
+Returns `{id, unit_id, name, description, questions:[{id, paper_id, year, number, marks, question_type, content}]}`.
+Questions are ordered by newest year, then printed number and ID. `limit` (default 50, max 100) and `offset` paginate questions.
+Returns `404 {"error":"Topic not found"}` for malformed or unknown topic IDs.
+Question content and paper titles are untrusted text; clients must render them as text, not raw HTML.
+
+## Authentication and profile
+
+See [auth-service/README.md](auth-service/README.md) for request examples and setup.
+`POST :3000/api/auth/sign-up/email` registers with `{name,email,password}`; `POST :3000/api/auth/sign-in/email`
+authenticates with `{email,password}` and returns a `set-auth-token` session bearer header.
+`GET :3000/api/auth/token` accepts that session bearer and returns `{token}` containing a 15-minute JWT
+with UUID `sub`, `name`, `email`, issuer and audience equal to `BETTER_AUTH_URL`.
+`GET :3000/api/auth/jwks` publishes verification keys. Better Auth endpoints use its native validation/error bodies.
+Use the JWT, not the session bearer, for Python API requests.
+
+### `GET /me`
+
+Requires a valid JWT (or explicitly enabled Dev header). Response `200`: `{"id":"<student UUID>","name":"Student"}`.
+The first authenticated request upserts the matching local student. Missing/invalid/expired credentials return 401.
+
+## Lecture notes and questions
+
+These endpoints require the same authentication as other Python endpoints. Missing/invalid credentials return 401.
+Transcript endpoints return 404 for another student's transcript as well as a missing one. Invalid UUIDs/bodies return 422.
+Model-generated Markdown is untrusted: clients must sanitize rendered Markdown and disable raw HTML.
+
+### `POST /transcripts/{transcript_id}/finish`
+
+Call after registering **all** lecture segments, with no request body. This records `finished_at` once. When all registered
+segments are done and their sequence is contiguous from zero, a text job is queued; otherwise the last audio completion
+queues it. Register all segments before finishing, even if some uploads are still pending. Do not add segments afterward.
+An empty lecture can also finish. Returns 200 with the same body as `GET /transcripts/{transcript_id}/notes`.
+Repeated calls preserve queued, processing and completed jobs; a failed text job is requeued with attempts reset to zero.
+A lecture waiting for audio has notes status `none`; inspect its audio jobs for failed/pending segments.
+
+### `GET /transcripts/{transcript_id}/notes`
+
+Response: `{status, title, summary, notes, hints:[{quote, topic, start_time}]}`.
+`status` is `none|queued|processing|done|failed`; title, summary and Markdown notes are nullable until generated.
+Hint `topic` may be null; `start_time` is milliseconds into the lecture (nullable when unknown).
+Notes generation corrects Vosk punctuation/jargon, tags existing unit topics and extracts explicit exam hints.
+Lectures above approximately 150,000 text characters are split at segment/chunk boundaries and merged.
+A failed embedding/statistics stage leaves generated fields available, but status remains `failed` until a retry succeeds.
+
+### `POST /ask`
+
+Body: `{question, unit_id?, limit?}`. Question must contain 1–2000 characters and cannot be whitespace-only.
+`limit` defaults to 8 and is an integer from 1 to 8; `unit_id` is an optional unit code (1–100 characters).
+Retrieves up to `limit` embedded chunks owned by the caller, filtered to the unit when supplied, plus up to five embedded
+past-paper questions from that unit. Without `unit_id`, no paper questions are retrieved. Unembedded chunks are unavailable
+until their notes job embeds them. Unknown units or empty retrieval return an explicit insufficient-evidence answer.
+Response: `{answer, citations:[0], sources:[{id:0, transcript_id, start_time, text}]}`.
+Citation integers reference source IDs; invalid model citation IDs are removed. Paper sources additionally contain
+`question_id` and `paper_id`, with null `transcript_id` and `start_time`. All retrieved sources are returned.
+Answers are instructed to use only these sources and state when coverage is insufficient. Model/provider failures return
+`502 {"error":"Could not answer right now; try again"}` without exposing provider details.

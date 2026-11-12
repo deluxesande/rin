@@ -54,3 +54,25 @@ Layout now: `services/<resource>/{get,add,update,delete}.py` (jobs, units, trans
 - Workers poll every second; LISTEN/NOTIFY would cut idle latency.
 - `GET /units` is not paginated.
 - `S3_PUBLIC_ENDPOINT` is the laptop's Wi-Fi IP; update `.env` if it changes.
+
+## 2026-11-12 — Leg B: past papers
+- Added authenticated paper registration/listing, PDF upload policies, paper extraction/embeddings worker, and ranked topic list/detail endpoints.
+- Added `services/topics/update.py:recompute_stats(unit_id)` for both paper processing and Leg C hint updates; one SQL upsert with per-unit serialization, distinct-paper frequency, recency, marks and capped hints.
+- Shared additive edits: `paper_key`, optional `presign_upload(max_bytes=...)`, and `claim_job` returning `paper_id`. Excluded paper jobs from expiration so failed PDFs remain records; no schema/dependency/env changes or commits.
+- Checks: `tests.papers.check_papers`, `tests.jobs.check_jobs`, `tests.jobs.check_reliability` passed against migrated throwaway databases. Paper check mocks Gemini/storage and covers auth, validation, limits, retries, embeddings, exact scores and retained PDFs. API.md updated.
+- Live Gemini extraction and real PDF uploads were not exercised; failed/abandoned paper records intentionally need manual cleanup.
+- Final verification: `uvx pyright --pythonpath .venv/bin/python .` reports 0 errors, 0 warnings; scoped `git diff --check` passes.
+
+## 2026-11-12 — Leg C: lecture notes + ask my notes
+- Added owner-only finish/notes endpoints, audio-completion queue hook, retryable text worker, Gemini notes/hints/topic tagging, batched embeddings, and topic-stat recomputation. Repeated finish calls preserve active/completed jobs.
+- Added `/ask` with owner-scoped cosine retrieval, optional unit/past-paper sources, bounded inputs, checked citation IDs, and generic provider errors. Updated API.md with endpoint contracts and the requirement to register every segment before finish.
+- `tests.notes.check_notes` passes with mocked Gemini against a migrated throwaway PostgreSQL database: ownership, queue gating, persisted notes/hints/embeddings/stats, retry/failure, source isolation, validation and long-lecture splitting. `tests.transcripts.check_rebuild` also passes.
+- No commits or .env changes. Live Gemini output quality and production deployment were not tested; clients must not register new segments after finish.
+- Final verification: repository-wide pyright reports 0 errors and 0 warnings; scoped whitespace checks pass.
+
+## 2026-11-12 — Leg A auth
+- Added Bun/Hono/Better Auth (email/password, bearer sessions, 15-minute JWTs with name/email, UUID IDs); Compose auth + repeatable CLI migration in isolated `auth` schema. New secret/URL keys appended only when missing.
+- Added `/me`, caller-owned transcript creation/list pagination, and owner checks on transcript/segment/job/chunk/upload endpoints; paper jobs and units remain shared for signed-in students.
+- Updated API documentation and auth client README. Existing direct test fixtures now supply explicit owners; added ownership/401/shared-paper checks and a live signup/signin/JWT check. Added a Docker ignore for nested node_modules.
+- Verified: Python type check 0 errors, Bun TypeScript check, eight affected API/jobs/transcripts checks; repeat auth migration reports no migrations needed. Host storage tests used a process-only localhost override because the configured LAN address is unreachable.
+- Live Compose JWT verification: pending backend image rebuild. Existing Dev bypass configuration and HTTP LAN deployment remain development-only.
