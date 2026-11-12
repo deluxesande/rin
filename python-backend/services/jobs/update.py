@@ -32,11 +32,11 @@ def claim_job(kind: str = "audio") -> dict | None:
         update(Job)
         .where(Job.id == next_job)
         .values(status="processing", claimed_at=func.now(), attempts=Job.attempts + 1)
-        .returning(Job.id, Job.object_key, Job.transcript_id, Job.seq)
+        .returning(Job.id, Job.object_key, Job.transcript_id, Job.seq, Job.paper_id)
     )
     with connection() as db:
         row = db.execute(claim).first()
-    return {"id": row[0], "object_key": row[1], "transcript_id": row[2], "seq": row[3]} if row else None
+    return {"id": row[0], "object_key": row[1], "transcript_id": row[2], "seq": row[3], "paper_id": row[4]} if row else None
 
 
 def finish_audio_job(job_id: str, transcript_id: str, seq: int, duration_ms: int, rows: list[dict]) -> None:
@@ -51,6 +51,7 @@ def finish_audio_job(job_id: str, transcript_id: str, seq: int, duration_ms: int
 
         # 3. Positions in the lecture and the full text
         rebuild_transcript(db, transcript_id)
+
 
 
 def fail_job(job_id: str) -> None:

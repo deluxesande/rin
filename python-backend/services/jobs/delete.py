@@ -12,6 +12,7 @@ def delete_expired_jobs(failed_days: int, abandoned_hours: int) -> list[str]:
     # Bounded batch, and SKIP LOCKED so two workers never expire the same job
     old = (
         select(Job.id)
+        .where(Job.kind != "paper")  # Keep paper PDFs and their jobs as the record, even on failure.
         .where(or_(
             and_(Job.status == "failed", Job.created_at < func.now() - timedelta(days=failed_days)),
             and_(Job.status == "uploading", Job.created_at < func.now() - timedelta(hours=abandoned_hours)),
