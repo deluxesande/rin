@@ -97,6 +97,12 @@ jobs:
           timeout 300 sh -c 'until curl -fs localhost:8000/docs >/dev/null && curl -fs localhost:3000/api/auth/jwks >/dev/null; do sleep 3; done'
 
       - run: uv sync --frozen
+      # The S-01 check drives the auth service's entrypoint directly with Bun
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - working-directory: python-backend/auth-service
+        run: bun install --frozen-lockfile
       - name: Every check (tests/run_all.sh)
         run: sh tests/run_all.sh
 
