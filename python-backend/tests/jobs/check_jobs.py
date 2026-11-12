@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import insert
 
+import settings
 from services.db.engine import close_db, connection, open_db
 from services.db.models import Job
 from services.jobs.add import add_segment
@@ -14,7 +15,7 @@ from tests.testdb import test_db
 with test_db():
     open_db()
     add_unit("CSC 2101", "Data Structures")
-    transcript_id = add_transcript("CSC 2101")
+    transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
 
     # 1. A segment waits for its upload: never handed to a worker before the client confirms

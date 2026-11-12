@@ -40,11 +40,11 @@ def ensure_bucket() -> None:
         client().make_bucket(settings.S3_BUCKET)
 
 
-def presign_upload(key: str) -> dict:
+def presign_upload(key: str, max_bytes: int = settings.MAX_UPLOAD_BYTES) -> dict:
     # A browser-style POST upload: MinIO itself refuses a file over MAX_UPLOAD_BYTES or under 1 byte
     policy = PostPolicy(settings.S3_BUCKET, datetime.now(timezone.utc) + timedelta(minutes=settings.UPLOAD_URL_MINUTES))
     policy.add_equals_condition("key", key)
-    policy.add_content_length_range_condition(1, settings.MAX_UPLOAD_BYTES)
+    policy.add_content_length_range_condition(1, max_bytes)
     fields = public_client().presigned_post_policy(policy)
     scheme = "https" if settings.S3_SECURE else "http"
     # The client sends these fields first, then the file as the last field named "file"

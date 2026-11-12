@@ -5,19 +5,21 @@ from services.db.ids import valid_uuid
 from services.db.models import Chunk, Job, NoteChunk, Transcript
 
 
-def get_transcript(transcript_id: str) -> dict | None:
+def get_transcript(transcript_id: str, student_id: str | None = None) -> dict | None:
     # The lecture's text so far, its segments in order, and how much of it is done
     if not valid_uuid(transcript_id):
         return None
+    stmt = select(Transcript.unit_id, Transcript.student_id, Transcript.audio_file_url, Transcript.full_text).where(
+        Transcript.id == transcript_id
+    )
+    if student_id is not None:
+        stmt = stmt.where(Transcript.student_id == student_id)
     with connection() as db:
-        row = db.execute(
-            select(Transcript.unit_id, Transcript.student_id, Transcript.audio_file_url, Transcript.full_text)
-            .where(Transcript.id == transcript_id)
-        ).first()
+        row = db.execute(stmt).first()
         if row is None:
             return None
         segments = db.execute(
-            select(Job.seq, Job.id, Job.status).where(Job.transcript_id == transcript_id).order_by(Job.seq)
+            select(Job.seq, Job.id, Job.status).where(Job.transcript_id == transcript_id, Job.kind == "audio").order_by(Job.seq)
         ).all()
         failed = db.execute(
             select(func.count())
@@ -38,12 +40,15 @@ def get_transcript(transcript_id: str) -> dict | None:
     }
 
 
-def get_note_chunks(transcript_id: str) -> list[dict] | None:
+def get_note_chunks(transcript_id: str, student_id: str | None = None) -> list[dict] | None:
     # The lecture's text chunk by chunk, with where each starts in the whole lecture (None until earlier segments are done)
     if not valid_uuid(transcript_id):
         return None
+    stmt = select(Transcript.id).where(Transcript.id == transcript_id)
+    if student_id is not None:
+        stmt = stmt.where(Transcript.student_id == student_id)
     with connection() as db:
-        if db.execute(select(Transcript.id).where(Transcript.id == transcript_id)).first() is None:
+        if db.execute(stmt).first() is None:
             return None
         rows = db.execute(
             select(NoteChunk.seq, NoteChunk.idx, NoteChunk.start_time, NoteChunk.content)
@@ -53,8 +58,23 @@ def get_note_chunks(transcript_id: str) -> list[dict] | None:
     return [{"seq": r[0], "idx": r[1], "start_time": r[2], "content": r[3]} for r in rows]
 
 
-def has_transcript(transcript_id: str) -> bool:
+def has_transcript(transcript_id: str, student_id: str | None = None) -> bool:
     if not valid_uuid(transcript_id):
         return False
+    stmt = select(Transcript.id).where(Transcript.id == transcript_id)
+    if student_id is not None:
+        stmt = stmt.where(Transcript.student_id == student_id)
     with connection() as db:
-        return db.execute(select(Transcript.id).where(Transcript.id == transcript_id)).first() is not None
+        return db.execute(stmt).first() is not None
+
+
+def get_transcripts(student_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
+    # 1. Page only the caller's lectures, newest first.
+    with connection() as db:
+        rows = db.execute(
+            select(Transcript.id, Transcript.unit_id, Transcript.title, Transcript.created_at, Transcript.finished_at)
+            .where(Transcript.student_id == student_id)
+            .order_by(Transcript.created_at.desc(), Transcript.id.desc())
+            .limit(limit).offset(offset)
+        ).mappings().all()
+    return [dict(row) for row in rows]

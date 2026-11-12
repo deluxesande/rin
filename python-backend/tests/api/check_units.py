@@ -1,9 +1,10 @@
 from fastapi.testclient import TestClient
 
 import main
+import settings
 from tests.testdb import test_db
 
-with test_db(), TestClient(main.app) as client:
+with test_db(), TestClient(main.app, headers={"Authorization": f"Dev {settings.DEV_STUDENT_ID}"}) as client:
     # 1. A unit is stored under one spelling of its code
     created = client.post("/units", json={"id": "  csc   2101 ", "name": " Data Structures "})
     assert created.status_code == 201 and created.json() == {"id": "CSC 2101", "name": "Data Structures"}

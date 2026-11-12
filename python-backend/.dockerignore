@@ -4,3 +4,5 @@ models/
 uploads/
 processed/
 **/__pycache__/
+
+**/node_modules/
