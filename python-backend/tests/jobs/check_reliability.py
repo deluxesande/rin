@@ -4,6 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import func, update
 
+import settings
 from services.db.engine import close_db, connection, open_db
 from services.db.models import Job
 from services.jobs.add import add_segment
@@ -26,7 +27,7 @@ def backdate(job_id: str, column: str, age: timedelta) -> None:
 with test_db(), test_bucket():
     open_db()
     add_unit("CSC 2101", "Data Structures")
-    transcript_id = add_transcript("CSC 2101")
+    transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
     seqs = iter(range(100))
 

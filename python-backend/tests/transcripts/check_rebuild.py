@@ -1,3 +1,4 @@
+import settings
 from services.db.engine import close_db, open_db
 from services.jobs.add import add_segment
 from services.jobs.update import claim_job, finish_audio_job, mark_uploaded
@@ -23,9 +24,9 @@ def finish(transcript_id: str, seq: int, duration_ms: int, rows: list[dict]) -> 
 with test_db():
     open_db()
     add_unit("CSC 2101", "Data Structures")
-    transcript_id = add_transcript("CSC 2101")
+    transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
-    assert add_transcript("NOPE 0000") is None  # unknown unit
+    assert add_transcript("NOPE 0000", settings.DEV_STUDENT_ID) is None  # unknown unit
 
     # 1. Segments finish out of order: 0, then 2, then 1
     finish(transcript_id, 0, 10_000, [row(0, 500, "alpha"), row(1, 4000, ""), row(2, 6000, None)])

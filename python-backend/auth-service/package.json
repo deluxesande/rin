@@ -1,0 +1,13 @@
+{
+    "name": "rin-auth",
+    "private": true,
+    "type": "module",
+    "packageManager": "bun@1.4.4",
+    "scripts": {
+        "start": "bun run index.ts",
+        "migrate": "bun run schema.ts && bunx --bun auth migrate --config ./auth.ts --yes",
+        "check": "tsc --noEmit"
+    },
+    "dependencies": {"better-auth": "1.7.22", "hono": "^4.0.0", "pg": "^8.0.0"},
+    "devDependencies": {"auth": "1.7.22", "@types/bun": "^1.0.0", "@types/pg": "^8.0.0", "typescript": "^5.0.0"}
+}

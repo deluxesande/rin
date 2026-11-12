@@ -3,6 +3,7 @@ from pathlib import Path
 
 from pydub.generators import WhiteNoise
 
+import settings
 from services.db.engine import close_db, open_db
 from services.jobs.add import add_segment
 from services.jobs.get import get_chunks, get_job
@@ -23,7 +24,7 @@ folder = Path(tempfile.mkdtemp())
 with test_db(), test_bucket():
     open_db()
     add_unit("CSC 2101", "Data Structures")
-    transcript_id = add_transcript("CSC 2101")
+    transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
 
     # Loud white noise stands in for speech (same as check_chunk); two bursts far enough apart for two chunks

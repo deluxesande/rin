@@ -5,6 +5,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 import main
+import settings
 from services.jobs.add import add_segment
 from services.jobs.update import claim_job, finish_audio_job, mark_uploaded
 from services.storage import s3
@@ -14,10 +15,10 @@ from services.units.add import add_unit
 from tests.testdb import test_db
 from tests.teststorage import test_bucket
 
-with test_db(), test_bucket(), TestClient(main.app) as client:
+with test_db(), test_bucket(), TestClient(main.app, headers={"Authorization": f"Dev {settings.DEV_STUDENT_ID}"}) as client:
     # A finished segment with one chunk in storage
     add_unit("CSC 2101", "Data Structures")
-    transcript_id = add_transcript("CSC 2101")
+    transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
     job = add_segment(transcript_id, 0, ".m4a")
     mark_uploaded(job["id"])

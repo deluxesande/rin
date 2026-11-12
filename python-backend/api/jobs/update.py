@@ -1,7 +1,8 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from services.auth.student import CurrentStudent, current_student
 from services.jobs.get import get_job
 from services.jobs.update import mark_uploaded
 from services.storage.s3 import get_size
@@ -10,10 +11,10 @@ router = APIRouter()
 
 
 @router.post("/{job_id}/uploaded")
-async def confirm_upload(job_id: str):
+async def confirm_upload(job_id: str, student: CurrentStudent = Depends(current_student)):
     # The client calls this after sending the file to its upload URL; only then is the job queued
     # 1. The job must exist
-    job = await run_in_threadpool(get_job, job_id)
+    job = await run_in_threadpool(get_job, job_id, student.id)
     if job is None:
         return JSONResponse({"error": "Job not found"}, status_code=404)
 
