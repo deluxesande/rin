@@ -11,8 +11,24 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 # A 3 hour lecture in 5 minute segments is 36, so this is generous but bounded
 MAX_SEGMENTS = 500
 
-# Shortcut: no auth yet, so every transcript belongs to this student (seeded by migration a1f3c9d2e7b4). Replace with the session's student when auth lands.
-DEV_STUDENT_ID = "00000000-0000-0000-0000-000000000001"
+PAPER_SUFFIXES = {".pdf"}
+MAX_PAPER_BYTES = 20 * 1024 * 1024  # a scanned 10 page paper is a few MB; Gemini takes inline PDFs up to 20 MB
+
+# --- AUTH (Better Auth in auth-service/, this API only verifies its JWTs) ---
+# JWKS of the auth service (inside Compose: http://auth:3000/api/auth/jwks). Issuer and audience are its BETTER_AUTH_URL.
+AUTH_JWKS_URL = os.environ.get("AUTH_JWKS_URL", "")
+AUTH_ISSUER = os.environ.get("AUTH_ISSUER", "")
+AUTH_AUDIENCE = os.environ.get("AUTH_AUDIENCE", "")
+# Dev only, default off: lets tests and curl send "Authorization: Dev <student uuid>" instead of a JWT
+AUTH_ALLOW_INSECURE_DEV = os.environ.get("AUTH_ALLOW_INSECURE_DEV", "false") == "true"
+
+# --- AI (Gemini) ---
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")  # papers and answers: needs reasoning
+GEMINI_FAST_MODEL = os.environ.get("GEMINI_FAST_MODEL", "gemini-2.5-flash-lite")  # notes cleanup and tagging: cheap
+EMBED_MODEL = os.environ.get("EMBED_MODEL", "gemini-embedding-001")
+EMBED_DIM = 768  # changing it needs a migration (vector columns are sized)
+GEMINI_TIMEOUT_SECONDS = 120
 
 # --- STORAGE (MinIO, S3-compatible) ---
 # S3_ENDPOINT is how this process reaches MinIO (minio:9000 inside Compose, localhost:9000 on the host).
@@ -26,3 +42,6 @@ S3_SECURE = os.environ.get("S3_SECURE", "false") == "true"  # https to MinIO; of
 UPLOAD_URL_MINUTES = 30  # a 50 MB segment on slow campus Wi-Fi fits in this
 DOWNLOAD_URL_MINUTES = 60
 ABANDONED_UPLOAD_HOURS = 24  # a segment registered but never uploaded is cleaned up after this
+
+# Shortcut: the seeded dev student (migration a1f3c9d2e7b4) still owns transcripts until the auth leg wires current_student everywhere
+DEV_STUDENT_ID = "00000000-0000-0000-0000-000000000001"
