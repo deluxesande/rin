@@ -10,6 +10,8 @@ import webrtcvad
 from pydub import AudioSegment
 from pydub.effects import normalize
 
+import settings
+
 SAMPLE_RATE = 16_000
 # Resample to 16 kHz first (so the filters process 2.75x fewer samples than at 44.1 kHz), then two 12 dB/octave
 # high-passes (24 dB/octave) cut rumble and 50/60 Hz mains hum
@@ -48,8 +50,13 @@ class SpeechChunk:
 def ffmpeg(args: list[str], data: bytes | None = None) -> bytes:
     # Run ffmpeg, raw 16-bit PCM out on stdout (pydub's own decode can't be used for filters: it puts extra
     # ffmpeg options after the output file, where they are ignored)
-    command = ["ffmpeg", "-v", "error", *args, "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
-    return subprocess.run(command, input=data, capture_output=True, check=True).stdout
+    # Decode one extra second so overflow is rejected instead of silently truncated.
+    command = ["ffmpeg", "-v", "error", *args, "-t", str(settings.MAX_SEGMENT_SECONDS + 1),
+               "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
+    raw = subprocess.run(command, input=data, capture_output=True, check=True, timeout=300).stdout
+    if len(raw) > settings.MAX_SEGMENT_SECONDS * SAMPLE_RATE * 2:
+        raise ValueError("Audio exceeds the segment duration limit")
+    return raw
 
 
 def estimate_noise_floor_db(raw: bytes) -> float:
@@ -62,7 +69,7 @@ def estimate_noise_floor_db(raw: bytes) -> float:
 
 def normalize_audio(path: Path) -> AudioSegment:
     # Decode any format to 16 kHz mono 16-bit PCM, cutting rumble and steady background noise on the way
-    # Shortcut: loads the whole segment in memory. Fine for 5-10 min uploads (~20 MB); stream if segments get longer.
+    # Shortcut: buffers at most the duration cap plus one second, stream if the cap grows.
     # 1. Decode, resample and cut rumble
     raw = ffmpeg(["-i", str(path), "-vn", "-af", RUMBLE_FILTER, "-ar", str(SAMPLE_RATE)])
 

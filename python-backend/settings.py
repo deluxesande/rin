@@ -8,6 +8,7 @@ ALLOWED_SUFFIXES = {".aac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"}
 VOSK_MODEL = os.environ.get("VOSK_MODEL", "vosk-model-small-en-us-0.15")
 # Per-segment cap: the client uploads 5-10 min AAC segments (~5-10 MB each). MinIO enforces it through the upload policy.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_SEGMENT_SECONDS = 30 * 60  # Decoded audio cap; normal uploads are 5-10 minutes.
 # A 3 hour lecture in 5 minute segments is 36, so this is generous but bounded
 MAX_SEGMENTS = 500
 
