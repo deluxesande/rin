@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from services.auth.student import CurrentStudent, current_student
 from services.notes.ask import ask_notes
+from services.units.add import check_unit_text
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -26,6 +27,8 @@ class AskIn(BaseModel):
 
 @router.post("")
 async def ask(body: AskIn, student: CurrentStudent = Depends(current_student)):
+    if error := check_unit_text(body.unit_id):
+        raise HTTPException(400, error)
     try:
         return await run_in_threadpool(ask_notes, body.question, student.id, body.unit_id, body.limit)
     except Exception:

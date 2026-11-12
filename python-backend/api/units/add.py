@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from services.auth.student import CurrentStudent, current_student
-from services.units.add import add_unit, normalize_code
+from services.units.add import add_unit, check_unit_text, normalize_code
 
 router = APIRouter()
 
@@ -17,6 +17,8 @@ class UnitIn(BaseModel):
 @router.post("", status_code=201)
 async def add_new_unit(body: UnitIn, student: CurrentStudent = Depends(current_student)):
     # 1. Validate: a code and a name, both bounded
+    if error := check_unit_text(body.id, body.name):
+        return JSONResponse({"error": error}, status_code=400)
     code = normalize_code(body.id)
     name = body.name.strip()
     if not 1 <= len(code) <= 20:
