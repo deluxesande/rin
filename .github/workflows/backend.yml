@@ -1,0 +1,143 @@
+# Backend CI/CD: typecheck, the whole Compose stack plus every check, then images to GHCR from main
+name: backend
+
+on:
+  pull_request:
+    paths: ["python-backend/**", ".github/workflows/backend.yml"]
+  push:
+    branches: [main]
+    paths: ["python-backend/**", ".github/workflows/backend.yml"]
+  workflow_dispatch:
+
+# A new push to the same PR cancels the old run
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: python-backend
+
+env:
+  VOSK_MODEL: vosk-model-small-en-us-0.15
+
+jobs:
+  # --- STAGE 1: fast static checks ---
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Python (pyright, must stay at 0 errors)
+        run: uvx pyright --pythonpath .venv/bin/python .
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Auth service (tsc)
+        working-directory: python-backend/auth-service
+        run: bun install --frozen-lockfile && bun run check
+
+  # --- STAGE 2: the real stack (Postgres, MinIO, auth, API, workers) and every check against it ---
+  test:
+    needs: typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      # Vosk model: 68 MB, git-ignored, so cached between runs
+      - uses: actions/cache@v4
+        id: vosk
+        with:
+          path: python-backend/models/${{ env.VOSK_MODEL }}
+          key: ${{ env.VOSK_MODEL }}
+      - if: steps.vosk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p models
+          curl -fsSL --retry 3 -o /tmp/model.zip "https://alphacephei.com/vosk/models/$VOSK_MODEL.zip"
+          unzip -q /tmp/model.zip -d models
+
+      # Throwaway secrets for this run only. Gemini is mocked in the checks, so the key is a placeholder.
+      - name: Write .env
+        run: |
+          pg=$(openssl rand -hex 16); s3=$(openssl rand -hex 16); auth=$(openssl rand -hex 32)
+          cat > .env <<EOF
+          POSTGRES_PASSWORD=$pg
+          DATABASE_URL=postgresql://rin:$pg@localhost:5432/rin
+          GEMINI_API_KEY=ci-placeholder
+          S3_ENDPOINT=localhost:9000
+          S3_PUBLIC_ENDPOINT=localhost:9000
+          S3_ACCESS_KEY=rin-ci
+          S3_SECRET_KEY=$s3
+          S3_BUCKET=rin
+          AUTH_ALLOW_INSECURE_DEV=true
+          AUTH_JWKS_URL=http://localhost:3000/api/auth/jwks
+          AUTH_ISSUER=http://localhost:3000
+          AUTH_AUDIENCE=http://localhost:3000
+          BETTER_AUTH_SECRET=$auth
+          BETTER_AUTH_URL=http://localhost:3000
+          EOF
+          sed -i 's/^ *//' .env
+
+      - name: Start the stack
+        run: |
+          docker compose --env-file .env up -d --build
+          # Ready once the API and the auth service answer (setup and auth-setup run first)
+          timeout 300 sh -c 'until curl -fs localhost:8000/docs >/dev/null && curl -fs localhost:3000/api/auth/jwks >/dev/null; do sleep 3; done'
+
+      - run: uv sync --frozen
+      - name: Every check (tests/run_all.sh)
+        run: sh tests/run_all.sh
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose --env-file .env logs --tail 200
+
+  # --- STAGE 3: deliver images from main ---
+  # Shortcut: no deploy target yet (LAN dev), so delivery stops at GHCR. Add a deploy job here once a server exists.
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - image: rin-api
+            context: python-backend
+            file: python-backend/docker/Dockerfile
+          - image: rin-auth
+            context: python-backend/auth-service
+            file: python-backend/auth-service/Dockerfile
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
