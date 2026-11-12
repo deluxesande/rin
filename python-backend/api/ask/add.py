@@ -1,3 +1,33 @@
-from fastapi import APIRouter
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field, field_validator
+
+from services.auth.student import CurrentStudent, current_student
+from services.notes.ask import ask_notes
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    unit_id: str | None = Field(default=None, min_length=1, max_length=100)
+    limit: int = Field(default=8, ge=1, le=8)
+
+    @field_validator("question")
+    @classmethod
+    def check_question(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Enter a question")
+        return value.strip()
+
+
+@router.post("")
+async def ask(body: AskIn, student: CurrentStudent = Depends(current_student)):
+    try:
+        return await run_in_threadpool(ask_notes, body.question, student.id, body.unit_id, body.limit)
+    except Exception:
+        logger.error("Ask notes failed")
+        raise HTTPException(502, "Could not answer right now; try again") from None
