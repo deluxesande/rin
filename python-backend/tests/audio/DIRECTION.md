@@ -23,7 +23,7 @@ See [results/VERDICT.md](results/VERDICT.md) and the raw JSON alongside it.
 
 ## Current work
 
-1. Add bounded, affinity/cgroup-aware worker allocation and an opt-in split policy, with startup and shutdown checks.
+1. **Implemented:** bounded, affinity/cgroup-aware worker allocation and opt-in split policy, with startup and shutdown checks. Defaults remain mixed-role, capped at two processes; see `../../WORKERS.md`. All 26 active backend checks pass.
 2. Compare quantized Whisper.cpp tiny/base English models against Vosk under identical resource limits. Keep alternative models and binaries local and Git-ignored; no production backend switch without evidence.
 3. Measure incremental upload/processing and different recognition-window lengths separately from storage chunking. `android-client/` currently contains only `.gitkeep`; this phase can simulate a client, not ship a recording app.
 4. Repeat promising candidates on a quiet representative host with long recordings and listening review before acceptance.
