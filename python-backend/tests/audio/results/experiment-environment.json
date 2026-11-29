@@ -1,0 +1,19 @@
+{
+  "started_at": "2026-11-29T15:09:24.273889+00:00",
+  "revision": "900544e2f0d8e03ce20ccd2d7770e487a77cc9b1",
+  "working_tree_dirty": true,
+  "python": "3.13.16",
+  "cpu_affinity": [
+    0,
+    2
+  ],
+  "memory_max": "4294967296",
+  "swap_max": "0",
+  "model": "vosk-model-small-en-us-0.15",
+  "model_config_sha256": "8f14cb1eeb07c762c371db648c6be688d347236155ca0f64fb13b6567a8ce81f",
+  "ffmpeg": "ffmpeg version n9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "fixture_sha256": {
+    "quiet-10m.m4a": "83858739c5d521e15ed70bfd801327fd18bc9812b359f6198f8d3255d02cc0e8",
+    "noisy-10m.m4a": "41af2830fae90afd65c3abc429bcb8da9e232529f4a4961888ef0dd701702b61"
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "production_changed": false,
+  "screening_only": true,
+  "limitations": [
+    "Shared host; CPU affinity and memory caps do not isolate other host load",
+    "Paper/notes Gemini calls are stubbed; timings do not measure real cloud latency",
+    "Decoder screening covers 10-minute fixtures; listening and long-case validation still required"
+  ],
+  "decoder_comparisons": {
+    "decoder-beam8": [
+      {
+        "audio": "quiet-10m.m4a",
+        "speedup": 1.229,
+        "control_wer_range": [
+          0.4924,
+          0.4941
+        ],
+        "candidate_wer_range": [
+          0.495,
+          0.4975
+        ],
+        "passes_screening": false
+      },
+      {
+        "audio": "noisy-10m.m4a",
+        "speedup": 1.639,
+        "control_wer_range": [
+          0.7601,
+          0.7626
+        ],
+        "candidate_wer_range": [
+          0.7617,
+          0.7651
+        ],
+        "passes_screening": false
+      }
+    ],
+    "decoder-beam6": [
+      {
+        "audio": "quiet-10m.m4a",
+        "speedup": 1.314,
+        "control_wer_range": [
+          0.4924,
+          0.4941
+        ],
+        "candidate_wer_range": [
+          0.5017,
+          0.505
+        ],
+        "passes_screening": false
+      },
+      {
+        "audio": "noisy-10m.m4a",
+        "speedup": 2.008,
+        "control_wer_range": [
+          0.7601,
+          0.7626
+        ],
+        "candidate_wer_range": [
+          0.7601,
+          0.7626
+        ],
+        "passes_screening": true
+      }
+    ]
+  }
+}

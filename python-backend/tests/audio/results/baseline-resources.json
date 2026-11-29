@@ -1,0 +1,18 @@
+{
+  "cpu_affinity": [
+    0,
+    2
+  ],
+  "memory_max_bytes": 4294967296,
+  "swap_max_bytes": 0,
+  "peak_bytes": 533184512,
+  "memory_events": {
+    "low": "0",
+    "high": "0",
+    "max": "0",
+    "oom": "0",
+    "oom_kill": "0",
+    "oom_group_kill": "0",
+    "sock_throttled": "0"
+  }
+}

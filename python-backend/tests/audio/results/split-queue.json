@@ -1,0 +1,29 @@
+{
+  "audio": "quiet-10m.m4a",
+  "workers": 2,
+  "mode": "split",
+  "stub_seconds_per_gemini_call": 0.25,
+  "completion_poll_seconds": 0.2,
+  "jobs": [
+    {
+      "kind": "audio",
+      "queue_seconds": 0.054,
+      "observed_total_seconds": 129.665
+    },
+    {
+      "kind": "audio",
+      "queue_seconds": 129.637,
+      "observed_total_seconds": 253.053
+    },
+    {
+      "kind": "paper",
+      "queue_seconds": 0.114,
+      "observed_total_seconds": 0.861
+    },
+    {
+      "kind": "text",
+      "queue_seconds": 0.708,
+      "observed_total_seconds": 1.466
+    }
+  ]
+}
