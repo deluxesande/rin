@@ -1,8 +1,12 @@
 from datetime import datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+import settings
 
 
 class Base(DeclarativeBase):
@@ -45,6 +49,21 @@ class Topic(Base):
     name: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
 
+    # One topic per name in a unit, whatever the casing: the paper job upserts on it
+    __table_args__ = (Index("topics_unit_name", "unit_id", text("lower(name)"), unique=True),)
+
+
+class Paper(Base):
+    # One past exam paper of a unit. Shared by every student of the unit; student_id is who uploaded it.
+    __tablename__ = "papers"
+
+    id: Mapped[str] = uuid_pk()
+    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
+    student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text, server_default="")
+    created_at: Mapped[datetime] = created_at()
+
 
 class Question(Base):
     # One past-paper question; the paper job fills these and links a topic once it has one
@@ -53,10 +72,13 @@ class Question(Base):
     id: Mapped[str] = uuid_pk()
     unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
     topic_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("topics.id", ondelete="SET NULL"))
+    paper_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("papers.id", ondelete="CASCADE"))
+    number: Mapped[str | None] = mapped_column(Text)  # as printed on the paper, e.g. "2b"
     past_paper_year: Mapped[int] = mapped_column(Integer)
     marks: Mapped[int] = mapped_column(Integer)
     question_type: Mapped[str] = mapped_column(Text)
     content: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.EMBED_DIM))
 
 
 class TopicStats(Base):
@@ -67,6 +89,9 @@ class TopicStats(Base):
     frequency: Mapped[int] = mapped_column(Integer, server_default="0")
     likely_score: Mapped[float] = mapped_column(Float, server_default="0")
     lecturer_hint_count: Mapped[int] = mapped_column(Integer, server_default="0")
+
+    # One stats row per topic: recomputed with an upsert
+    __table_args__ = (Index("topic_stats_topic", "topic_id", unique=True),)
 
 
 # --- LECTURES (a transcript is one recorded lecture, uploaded as segments) ---
@@ -80,6 +105,24 @@ class Transcript(Base):
     unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id"))
     audio_file_url: Mapped[str | None] = mapped_column(Text)  # the transcript's folder in the bucket (s3://rin/transcripts/<id>/)
     full_text: Mapped[str] = mapped_column(Text, server_default="")  # rebuilt from note_chunks each time a segment finishes
+    created_at: Mapped[datetime] = created_at()
+    # Set by POST /transcripts/{id}/finish: no more segments are coming, so the notes job can run once all are done
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Written by the notes (text) job
+    title: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)  # cleaned, structured markdown notes
+
+
+class LecturerHint(Base):
+    # A moment the lecturer flagged something as examinable ("this will come in the exam"), found by the notes job
+    __tablename__ = "lecturer_hints"
+
+    id: Mapped[str] = uuid_pk()
+    transcript_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("transcripts.id", ondelete="CASCADE"))
+    topic_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("topics.id", ondelete="SET NULL"))
+    quote: Mapped[str] = mapped_column(Text)
+    start_time: Mapped[int | None] = mapped_column(Integer)  # ms into the lecture, when known
     created_at: Mapped[datetime] = created_at()
 
 
@@ -101,9 +144,15 @@ class NoteChunk(Base):
     content_hash: Mapped[str] = mapped_column(Text)  # sha256 of content
     start_time: Mapped[int | None] = mapped_column(Integer)  # ms into the whole lecture; empty until earlier segments are processed
     created_at: Mapped[datetime] = created_at()
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.EMBED_DIM))  # NULL until the notes job embeds it
 
-    # Unique, so a re-run segment updates its chunks instead of adding copies
-    __table_args__ = (Index("note_chunks_transcript_position", "transcript_id", "seq", "idx", unique=True),)
+    __table_args__ = (
+        # Unique, so a re-run segment updates its chunks instead of adding copies
+        Index("note_chunks_transcript_position", "transcript_id", "seq", "idx", unique=True),
+        # Nearest-neighbour search for "ask my notes" (cosine distance)
+        Index("note_chunks_embedding", "embedding", postgresql_using="hnsw",
+              postgresql_ops={"embedding": "vector_cosine_ops"}),  # fmt: skip
+    )
 
 
 # --- PROCESSING ---
@@ -126,12 +175,17 @@ class Job(Base):
     )
     seq: Mapped[int | None] = mapped_column(Integer)
     duration_ms: Mapped[int | None] = mapped_column(Integer)  # length of the original recording, set by the worker
+    # A paper job's paper (kind "paper")
+    paper_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("papers.id", ondelete="CASCADE"))
 
-    # Partial index: claiming stays fast however many finished jobs pile up
-    # Unique, so a retried segment can never create a second job
     __table_args__ = (
+        # Partial index: claiming stays fast however many finished jobs pile up
         Index("jobs_queued", "kind", "created_at", postgresql_where=text("status = 'queued'")),
+        # Unique, so a retried segment can never create a second job
         Index("jobs_transcript_seq", "transcript_id", "seq", unique=True),
+        # One notes job per lecture (re-queued in place) and one job per paper
+        Index("jobs_text_transcript", "transcript_id", unique=True, postgresql_where=text("kind = 'text'")),
+        Index("jobs_paper", "paper_id", unique=True),
     )
 
 

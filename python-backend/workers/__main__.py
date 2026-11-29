@@ -5,20 +5,22 @@ import time
 from services.ai.transcription import check_config as check_model
 from services.db.engine import open_db
 from services.storage.s3 import check_config as check_storage
-from workers import audio
+from services.ai.gemini import check_config as check_gemini
+from workers import audio, paper, text
 from workers.maintenance import maintain
 
 MAINTENANCE_SECONDS = 60
 # Shortcut: polling. Fine for a handful of workers; switch to LISTEN/NOTIFY or a real queue at high volume.
 POLL_SECONDS = 1.0
-# One handler per job kind (audio now; paper and text jobs get their own file in workers/)
-HANDLERS = [audio.process_next]
+# One handler per job kind: audio (segments), paper (past papers), text (lecture notes)
+HANDLERS = [audio.process_next, paper.process_next, text.process_next]
 
 
 def run_worker() -> None:
     # Refuse to start without the Vosk model or storage settings
     check_model()
     check_storage()
+    check_gemini()
     open_db()
     last_maintenance = 0.0
     while True:
