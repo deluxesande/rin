@@ -2,7 +2,7 @@
 
 **Completed screening results:** [results/strategy/VERDICT.md](results/strategy/VERDICT.md). Tiny is the leading candidate for further validation; no profile meets the full acceptance target.
 
-This phase separates four goals: per-segment processing time (2× target), post-recording wait, sustained audio throughput and paper/notes queue delay. WER, missing transcripts, memory and listening quality remain gates, not negotiable speed shortcuts. Production transcription remains Vosk.
+The confirmed production direction is an offline-resilient recorder with hosted processing; see [DIRECTION.md](DIRECTION.md). Reliable segmented delivery and multi-user throughput take priority. Per-segment processing time (the original 2× target) remains a secondary benchmark alongside post-recording wait and paper/notes queue delay. WER, missing transcripts, memory and listening quality remain gates, not negotiable speed shortcuts. Production transcription remains Vosk.
 
 ## Reproduce
 
