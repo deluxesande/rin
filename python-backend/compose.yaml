@@ -9,6 +9,10 @@ x-backend: &backend
     # Inside Compose, services reach each other by name (the .env values point at this machine for host-side tests)
     DATABASE_URL: postgresql://rin:${POSTGRES_PASSWORD:?set it in .env}@db:5432/rin
     S3_ENDPOINT: minio:9000
+    AUTH_JWKS_URL: http://auth:3000/api/auth/jwks
+    AUTH_ALLOW_INSECURE_DEV: "false"  # the Dev header is for host-side tests only, never on the LAN
+    AUTH_ISSUER: ${BETTER_AUTH_URL:?set it in .env}
+    AUTH_AUDIENCE: ${BETTER_AUTH_URL:?set it in .env}
   volumes:
     - .:/app
 
@@ -82,6 +86,27 @@ services:
       minio:
         condition: service_started
 
+  auth-setup:
+    build: ./auth-service
+    environment: &auth-env
+      DATABASE_URL: postgresql://rin:${POSTGRES_PASSWORD:?set it in .env}@db:5432/rin?options=-c%20search_path%3Dauth
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set it in .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set it in .env}
+    command: bun run migrate
+    depends_on:
+      db:
+        condition: service_healthy
+
+  auth:
+    build: ./auth-service
+    environment: *auth-env
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      auth-setup:
+        condition: service_completed_successfully
+
   api:
     <<: *backend
     command: fastapi dev main.py --host 0.0.0.0 --port 8000  # reloads on code changes
@@ -89,6 +114,8 @@ services:
     ports:
       - "8000:8000"  # on the LAN: the Android client calls this directly
     depends_on:
+      auth:
+        condition: service_started
       setup:
         condition: service_completed_successfully
 

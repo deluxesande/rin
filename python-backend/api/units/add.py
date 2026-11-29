@@ -1,8 +1,9 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from services.auth.student import CurrentStudent, current_student
 from services.units.add import add_unit, normalize_code
 
 router = APIRouter()
@@ -13,9 +14,8 @@ class UnitIn(BaseModel):
     name: str
 
 
-# Shortcut: no auth yet, anyone on the LAN can add units. Restrict to admins when auth lands.
 @router.post("", status_code=201)
-async def add_new_unit(body: UnitIn):
+async def add_new_unit(body: UnitIn, student: CurrentStudent = Depends(current_student)):
     # 1. Validate: a code and a name, both bounded
     code = normalize_code(body.id)
     name = body.name.strip()
