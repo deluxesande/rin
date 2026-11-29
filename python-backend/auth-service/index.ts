@@ -15,4 +15,17 @@ app.onError(() => new Response(JSON.stringify({ error: "Authentication service u
     status: 500,
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
 }));
-export default { port: 3000, hostname: "0.0.0.0", fetch: app.fetch };
+export default {
+    port: 3000,
+    hostname: "0.0.0.0",
+    fetch(request: Request, server: Bun.Server<undefined>) {
+        const peer = server.requestIP(request);
+        if (!peer) return Response.json({ error: "Client address unavailable" }, {
+            status: 503, headers: { "Cache-Control": "no-store" },
+        });
+        // Only the socket peer may supply Better Auth's client address.
+        const headers = new Headers(request.headers);
+        headers.set("x-rin-client-ip", peer.address);
+        return app.fetch(new Request(request, { headers }));
+    },
+};

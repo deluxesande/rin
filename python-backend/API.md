@@ -120,6 +120,8 @@ Register one segment of the lecture and get the form to upload it straight to st
 
 **Uploading the file:** send a `multipart/form-data` POST to `upload.url` with every entry of `upload.fields` as a text field, then the audio as a last field named `file` (S3 requires the file last). Storage answers `204` when stored. The form is valid for 30 minutes and only for that key; storage itself refuses a file over 50 MB (`400 EntityTooLarge`), so the API never receives the bytes. The URL uses `S3_PUBLIC_ENDPOINT` (the laptop's LAN IP), which is what a phone can reach.
 
+**Audio duration:** each segment may contain at most 30 minutes of decoded audio (`MAX_SEGMENT_SECONDS = 1800`); 5-10 minute segments remain recommended. The worker rejects longer recordings with job status `failed`, never truncates them into successful partial lectures, and retains the original under the failed-job retention policy. Each FFmpeg decode/filter call has a 300-second timeout and each chunk encode a 120-second timeout; a timeout also fails the job. Duration validation happens after upload, during worker processing.
+
 If the job is past `uploading` (already confirmed), `upload` is `null`: nothing needs sending again. If it is still `uploading`, every call returns a fresh form.
 
 ### `GET /transcripts/{transcript_id}`

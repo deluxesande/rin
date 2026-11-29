@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Rin API",
-    "description": "Start everything: docker compose --env-file .env up -d --build (Postgres, MinIO, API and workers). Run 1 to 6 in order for each segment: unit, transcript, register segment, upload to storage, confirm. Request 6 waits for the worker and prints the lecture text in the Console. For the next segment set seq to 1, 2... and repeat 4-6. Details of every endpoint: API.md.",
+    "description": "Start everything: docker compose --env-file .env up -d --build (Postgres, MinIO, API and workers). Run 1 to 6 in order for each segment: unit, transcript, register segment, upload to storage, confirm. Request 6 waits for the worker and prints the lecture text in the Console. For the next segment set seq to 1, 2... and repeat 4-6. Details of every endpoint: API.md.\n\nAuth: run '0. Sign in' first (auth service on {{authUrl}}). Every API request then sends a Bearer JWT, refreshed automatically before it expires.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -52,9 +52,229 @@
     {
       "key": "s3_x-amz-signature",
       "value": ""
+    },
+    {
+      "key": "authUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "name",
+      "value": "Test Student"
+    },
+    {
+      "key": "email",
+      "value": "student@example.com"
+    },
+    {
+      "key": "password",
+      "value": "a-long-unique-password-123"
+    },
+    {
+      "key": "sessionToken",
+      "value": ""
+    },
+    {
+      "key": "jwt",
+      "value": ""
+    },
+    {
+      "key": "paperYear",
+      "value": "2025"
+    },
+    {
+      "key": "paperId",
+      "value": ""
+    },
+    {
+      "key": "paperJobId",
+      "value": ""
+    },
+    {
+      "key": "topicId",
+      "value": ""
+    },
+    {
+      "key": "question",
+      "value": "What did the lecturer say about binary search trees?"
     }
   ],
   "item": [
+    {
+      "name": "0. Sign in",
+      "description": "Run 0a once per email, then 0b. The JWT for every other request is fetched and refreshed automatically (collection pre-request script). 0c and 0d are for checking by hand.",
+      "item": [
+        {
+          "name": "0a. Sign up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{authUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{authUrl}}/api/auth/sign-up/email",
+              "host": [
+                "{{authUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "sign-up",
+                "email"
+              ]
+            },
+            "description": "Creates the account on the auth service (port 3000). Change {{email}} for a second student. Saves {{sessionToken}}.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Better Auth returns the session bearer in this header (bearer plugin); the JWT is fetched from it next",
+                  "const t = pm.response.headers.get('set-auth-token');",
+                  "if (t) { pm.collectionVariables.set('sessionToken', t); pm.collectionVariables.set('jwt', ''); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0b. Sign in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{authUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{authUrl}}/api/auth/sign-in/email",
+              "host": [
+                "{{authUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "sign-in",
+                "email"
+              ]
+            },
+            "description": "Saves the session bearer as {{sessionToken}} (no cookies needed). Sign-in is rate limited: 3 tries per 10 s per address.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Better Auth returns the session bearer in this header (bearer plugin); the JWT is fetched from it next",
+                  "const t = pm.response.headers.get('set-auth-token');",
+                  "if (t) { pm.collectionVariables.set('sessionToken', t); pm.collectionVariables.set('jwt', ''); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0c. Get JWT",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{authUrl}}"
+              }
+            ],
+            "url": {
+              "raw": "{{authUrl}}/api/auth/token",
+              "host": [
+                "{{authUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "token"
+              ]
+            },
+            "description": "Exchanges the session bearer for a 15 minute JWT and saves {{jwt}}. Optional: the collection does this for you.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) { pm.collectionVariables.set('jwt', pm.response.json().token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0d. Me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me"
+              ]
+            },
+            "description": "Who the API thinks you are: {id, name}. 401 means sign in again."
+          }
+        }
+      ]
+    },
     {
       "name": "Setup",
       "item": [
@@ -258,7 +478,10 @@
                 }
               ]
             },
-            "description": "Sends the audio straight to MinIO (not through the API) with the form from request 4. Pick your file in the last row ('file' must stay last). The file must be inside Postman's working directory (~/Postman/files by default). 204 means stored. A 403 usually means the form expired (30 min): send request 4 again."
+            "description": "Sends the audio straight to MinIO (not through the API) with the form from request 4. Pick your file in the last row ('file' must stay last). The file must be inside Postman's working directory (~/Postman/files by default). 204 means stored. A 403 usually means the form expired (30 min): send request 4 again.",
+            "auth": {
+              "type": "noauth"
+            }
           }
         },
         {
@@ -455,6 +678,392 @@
           }
         }
       ]
+    },
+    {
+      "name": "Past papers and topics",
+      "description": "Register a PDF, upload it straight to storage, confirm, wait for the job, then read the ranked topics. Uses Gemini (costs a little per paper).",
+      "item": [
+        {
+          "name": "P1. Register paper",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/papers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "papers"
+              ]
+            },
+            "description": "Creates the paper and its job and returns the upload form. Saves {{paperId}}, {{paperJobId}} and the s3_* form fields. Each call creates a NEW paper.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"unit_id\": \"{{unitId}}\",\n  \"year\": {{paperYear}},\n  \"filename\": \"exam.pdf\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const r = pm.response.json();",
+                  "    pm.collectionVariables.set('paperId', r.paper_id);",
+                  "    pm.collectionVariables.set('paperJobId', r.job_id);",
+                  "    pm.collectionVariables.set('uploadUrl', r.upload.url);",
+                  "    Object.entries(r.upload.fields).forEach(([k, v]) => pm.collectionVariables.set('s3_' + k, v));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P2. Upload PDF to storage",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{uploadUrl}}",
+              "host": [
+                "{{uploadUrl}}"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "key",
+                  "value": "{{s3_key}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-algorithm",
+                  "value": "{{s3_x-amz-algorithm}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-credential",
+                  "value": "{{s3_x-amz-credential}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-date",
+                  "value": "{{s3_x-amz-date}}",
+                  "type": "text"
+                },
+                {
+                  "key": "policy",
+                  "value": "{{s3_policy}}",
+                  "type": "text"
+                },
+                {
+                  "key": "x-amz-signature",
+                  "value": "{{s3_x-amz-signature}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            },
+            "description": "Sends the PDF straight to MinIO with the form from P1. Pick the PDF in the last row ('file' must stay last, max 20 MB, inside Postman's working directory). 204 means stored; 403 usually means the form expired (30 min), so run P1 again.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "P3. Confirm upload",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/jobs/{{paperJobId}}/uploaded",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "jobs",
+                "{{paperJobId}}",
+                "uploaded"
+              ]
+            },
+            "description": "Queues the paper job once the PDF is in storage."
+          }
+        },
+        {
+          "name": "P4. Paper job status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/jobs/{{paperJobId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "jobs",
+                "{{paperJobId}}"
+              ]
+            },
+            "description": "Poll until status is done (usually under a minute) or failed."
+          }
+        },
+        {
+          "name": "P5. List papers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/papers?unit_id={{unitId}}&limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "papers"
+              ],
+              "query": [
+                {
+                  "key": "unit_id",
+                  "value": "{{unitId}}"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "The unit's papers (shared by every student), newest year first, with job status."
+          }
+        },
+        {
+          "name": "P6. Ranked topics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/topics?unit_id={{unitId}}&limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "topics"
+              ],
+              "query": [
+                {
+                  "key": "unit_id",
+                  "value": "{{unitId}}"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Topics by likely_score (0-1). Saves the top topic as {{topicId}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 && pm.response.json().length) { pm.collectionVariables.set('topicId', pm.response.json()[0].id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P7. Topic detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/topics/{{topicId}}?limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "topics",
+                "{{topicId}}"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "One topic with its past-paper questions, newest first."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lecture notes and ask",
+      "description": "After uploading every segment of a lecture (folders above): finish it, wait for the notes job, then ask questions over your own notes. Uses Gemini.",
+      "item": [
+        {
+          "name": "N1. Finish lecture",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/transcripts/{{transcriptId}}/finish",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transcripts",
+                "{{transcriptId}}",
+                "finish"
+              ]
+            },
+            "description": "Says no more segments are coming. Queues the notes job once every segment is done. Safe to repeat; a failed notes job is retried."
+          }
+        },
+        {
+          "name": "N2. Lecture notes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/transcripts/{{transcriptId}}/notes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transcripts",
+                "{{transcriptId}}",
+                "notes"
+              ]
+            },
+            "description": "Poll until status is done: title, summary, Markdown notes and the lecturer's exam hints (start_time in ms)."
+          }
+        },
+        {
+          "name": "N3. My lectures",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/transcripts?limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transcripts"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Your transcripts only, newest first."
+          }
+        },
+        {
+          "name": "N4. Ask my notes",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ask",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ask"
+              ]
+            },
+            "description": "Answers from your own embedded lecture chunks, plus the unit's past-paper questions when unit_id is sent. Remove unit_id to search all your lectures.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"{{question}}\",\n  \"unit_id\": \"{{unitId}}\",\n  \"limit\": 8\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{jwt}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Refresh the 15 minute JWT from the session token when it is missing or about to expire (auth-service requests are skipped)",
+          "const url = pm.request.url.toString();",
+          "const authUrl = pm.collectionVariables.get('authUrl');",
+          "const session = pm.collectionVariables.get('sessionToken');",
+          "if (!url.startsWith(authUrl) && session) {",
+          "    const jwt = pm.collectionVariables.get('jwt');",
+          "    let exp = 0;",
+          "    try { exp = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp; } catch (e) {}",
+          "    if (exp * 1000 < Date.now() + 60000) {",
+          "        pm.sendRequest({ url: authUrl + '/api/auth/token', header: { Authorization: 'Bearer ' + session } }, (err, res) => {",
+          "            if (!err && res.code === 200) { pm.collectionVariables.set('jwt', res.json().token); }",
+          "            else { console.log('JWT refresh failed: run 0. Sign in again'); }",
+          "        });",
+          "    }",
+          "}"
+        ]
+      }
     }
   ]
 }

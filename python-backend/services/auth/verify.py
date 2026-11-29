@@ -15,8 +15,8 @@ def check_config() -> None:
 
 @cache
 def jwks() -> jwt.PyJWKClient:
-    # Keys are fetched once and cached; a new kid (key rotation) triggers one refetch
-    return jwt.PyJWKClient(settings.AUTH_JWKS_URL, cache_keys=True, lifespan=3600, timeout=5)
+    # Cache the key set for one hour so removed signing keys eventually stop being trusted.
+    return jwt.PyJWKClient(settings.AUTH_JWKS_URL, lifespan=3600, timeout=5)
 
 
 def verify_token(token: str) -> dict | None:

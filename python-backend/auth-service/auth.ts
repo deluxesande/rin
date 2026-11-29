@@ -17,7 +17,10 @@ export const auth = betterAuth({
     baseURL: BETTER_AUTH_URL,
     secret: BETTER_AUTH_SECRET,
     emailAndPassword: { enabled: true },
-    advanced: { database: { generateId: "uuid" } },
+    advanced: {
+        database: { generateId: "uuid" },
+        ipAddress: { ipAddressHeaders: ["x-rin-client-ip"] },
+    },
     rateLimit: { enabled: true },
     plugins: [
         bearer(),

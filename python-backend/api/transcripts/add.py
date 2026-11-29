@@ -11,7 +11,7 @@ from services.jobs.add import add_segment
 from services.storage.s3 import presign_upload
 from services.transcripts.add import add_transcript
 from services.transcripts.get import has_transcript
-from services.units.add import normalize_code
+from services.units.add import check_unit_text, normalize_code
 
 router = APIRouter()
 
@@ -27,6 +27,8 @@ class SegmentIn(BaseModel):
 
 @router.post("", status_code=201)
 async def add_new_transcript(body: TranscriptIn, student: CurrentStudent = Depends(current_student)):
+    if error := check_unit_text(body.unit_id):
+        return JSONResponse({"error": error}, status_code=400)
     transcript_id = await run_in_threadpool(add_transcript, normalize_code(body.unit_id), student.id)
     if transcript_id is None:
         return JSONResponse({"error": "Unit not found"}, status_code=404)
