@@ -6,6 +6,7 @@ Student lecture notetaker: clients (Android now; Windows and web later) record l
 - Everything: `docker compose --env-file .env up -d --build` (Postgres, MinIO, a one-shot `setup` that migrates and creates the bucket, the API on :8000, the workers). The API reloads and the workers restart on code changes. Logs: `docker compose logs -f workers`.
 - Phones reach the laptop's LAN IP: `S3_PUBLIC_ENDPOINT` in `.env` must be that IP (presigned URLs are signed for it). MinIO console: http://localhost:9001.
 - Tests run on the host against the Compose Postgres and MinIO (throwaway database and bucket per check).
+- CI/CD: `.github/workflows/backend.yml` runs pyright + auth-service tsc, then the full Compose stack and `tests/run_all.sh` on every PR; pushes to `main` publish `rin-api` and `rin-auth` images to GHCR. Keep `run_all.sh` green, CI runs exactly it.
 
 ## Standing rule: optimize everything
 - Handle concurrent requests: never block the event loop. CPU/disk-heavy work (pydub, ffmpeg, big writes) goes through `run_in_threadpool` / `asyncio.to_thread` or a worker.

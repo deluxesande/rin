@@ -52,6 +52,10 @@ def finish_audio_job(job_id: str, transcript_id: str, seq: int, duration_ms: int
         # 3. Positions in the lecture and the full text
         rebuild_transcript(db, transcript_id)
 
+        # 4. A finished lecture can start notes once every audio segment is done.
+        from services.notes.finish import queue_notes
+
+        queue_notes(db, transcript_id)
 
 
 def fail_job(job_id: str) -> None:
