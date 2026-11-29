@@ -6,6 +6,10 @@ def upload_key(job_id: str, suffix: str) -> str:
     return f"uploads/{job_id}{suffix}"
 
 
+def paper_key(job_id: str) -> str:
+    return f"papers/{job_id}.pdf"
+
+
 def transcript_prefix(transcript_id: str) -> str:
     return f"transcripts/{transcript_id}/"
 
