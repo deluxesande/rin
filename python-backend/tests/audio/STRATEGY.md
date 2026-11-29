@@ -1,5 +1,7 @@
 # Backend and incremental-processing screening
 
+**Completed screening results:** [results/strategy/VERDICT.md](results/strategy/VERDICT.md). Tiny is the leading candidate for further validation; no profile meets the full acceptance target.
+
 This phase separates four goals: per-segment processing time (2× target), post-recording wait, sustained audio throughput and paper/notes queue delay. WER, missing transcripts, memory and listening quality remain gates, not negotiable speed shortcuts. Production transcription remains Vosk.
 
 ## Reproduce

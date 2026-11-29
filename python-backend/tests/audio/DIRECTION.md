@@ -20,13 +20,16 @@ See [results/VERDICT.md](results/VERDICT.md) and the raw JSON alongside it.
 | Two-thread Vosk as the default | Not adopted | Inconsistent gains below 2×; consumes both CPUs |
 | Narrower Vosk decoding beams | Rejected for deployment | Quiet accuracy worsened; no profile passed both fixtures |
 | Mandatory one-audio/one-non-audio allocation | Not adopted as a universal policy | Improves responsiveness but reduces audio backlog throughput |
+| Longer Vosk recognition windows | Rejected as default | WER worsened on quiet and noisy fixtures |
+| Whisper base on the low-latency path | Deferred | Better accuracy, but too slow on two cores |
+| Naive 120-second uploads | Not accepted yet | Lower simulated final wait, but quiet WER regressed |
 
 ## Current work
 
 1. **Implemented:** bounded, affinity/cgroup-aware worker allocation and opt-in split policy, with startup and shutdown checks. Defaults remain mixed-role, capped at two processes; see `../../WORKERS.md`. All 26 active backend checks pass.
-2. **Running:** compare quantized Whisper.cpp tiny/base English models against Vosk under identical resource limits. The local build and pinned model hashes are verified; reproduction and measurement boundaries are in `STRATEGY.md`. Keep alternative models and binaries local and Git-ignored; no production backend switch without evidence.
-3. **Running as a backend experiment:** measure 120-second incremental uploads and 120-second recognition windows separately from storage chunking. `android-client/` currently contains only `.gitkeep`; this phase simulates recording arrivals rather than shipping a nonexistent recording app. Network/database costs and timestamp-alignment acceptance remain separate follow-up work.
-4. Repeat promising candidates on a quiet representative host with long recordings and listening review before acceptance.
+2. **Screened:** quantized Whisper.cpp tiny/base English models, with 30/120-second recognition windows. Tiny improves accuracy and is the next candidate for greedy/beam and one-vs-two-thread tests; base is deferred for low latency. No profile meets 2× across both fixtures. See `results/strategy/VERDICT.md` and `STRATEGY.md`.
+3. **Simulated:** 120-second uploads lower estimated post-recording wait to 27–37 s, but quiet WER regressed. `android-client/` is only `.gitkeep`; a real durable recorder/uploader, boundary/preprocessing parity, network/database costs and timestamp alignment remain separate work.
+4. Repeat promising candidates on a quiet representative host with long recordings, measured concurrent throughput and listening review before acceptance. Production transcription remains Vosk.
 
 ## GitHub update policy
 
