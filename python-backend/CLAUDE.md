@@ -19,6 +19,7 @@ Student lecture notetaker: clients (Android now; Windows and web later) record l
 ## Standing rule: coding style
 - Always invoke the `_CODESTYLE` skill (principal's own style, from opencode) before writing or changing code here. Port the shape of its decisions to Python; its TypeScript/Prisma section is reference only.
 - Test scripts live in `tests/<area>/check_*.py` (ai, api, audio, db, jobs, transcripts); run one with `uv run --env-file .env python -m tests.<area>.check_<name>`, all with `sh tests/run_all.sh`.
+- Launch interactive benchmark work through the [benchmark monitor](tests/BENCHMARK_MONITOR.md) so the operator can follow it from a second terminal.
 - Current phase: audio only. Transcription is offline Vosk, no API calls. Do the cheap work locally (decode, clean, speech detection, statistics). Do not add other AI/ML models or API calls unless asked.
 - Database changes go through Alembic migrations (edit `services/db/models.py`, autogenerate, review, upgrade). Never hand-edit the schema or create tables at app startup.
 

@@ -88,16 +88,20 @@ def publish(status: Path, frame: dict) -> None:
 
 
 def stop(process: subprocess.Popen, sig: int) -> int:
-    for signum, timeout in ((sig, 5), (signal.SIGTERM, 3), (signal.SIGKILL, None)):
+    steps = [(signal.SIGTERM, 3), (signal.SIGKILL, 0)]
+    if sig == signal.SIGINT:
+        steps.insert(0, (signal.SIGINT, 5))
+    for signum, grace in steps:
         try:
             os.killpg(process.pid, signum)
         except ProcessLookupError:
-            pass
-        try:
-            process.wait(timeout=timeout)
             break
-        except subprocess.TimeoutExpired:
-            continue
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline:
+            if process.poll() is not None and not any(proc.state != "Z" for proc in get_processes(process.pid)):
+                return 128 + sig
+            time.sleep(0.05)
+    process.wait()
     return 128 + sig
 
 

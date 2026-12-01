@@ -46,6 +46,10 @@ Still exploring (nothing is committed yet):
 └── android-client/     Kotlin mobile proof of concept
 ```
 
+## Benchmarking
+
+Use the [benchmark monitor](python-backend/tests/BENCHMARK_MONITOR.md) to watch live processes, stage timings, and queue waits while benchmarks run.
+
 ## License
 
 The code is proprietary. All rights reserved.
