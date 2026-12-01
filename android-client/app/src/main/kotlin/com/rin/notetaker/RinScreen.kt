@@ -161,7 +161,7 @@ internal fun RinScreen(app: MainActivity) {
                     when {
                         app.accountOpen -> AccountView(app)
                         app.settingsOpen -> SettingsView(app)
-                        selected != null -> key(selected.id) { LectureView(app, selected) }
+                        selected != null -> key(selected.id) { LectureView(app, selected) { menu = it } }
                         else -> key(app.currentCourse?.id, tab) { LibraryView(app, tab, listView, { menu = it }) { listView = it } }
                     }
                 }
@@ -484,7 +484,7 @@ private fun RecordControl(active: Boolean, disabled: Boolean, onStart: () -> Uni
 }
 
 @Composable
-private fun LectureView(app: MainActivity, lecture: Lecture) {
+private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -> Unit) {
     val result = app.content[lecture.id]
     val courses = app.account?.courses.orEmpty()
     var course by rememberSaveable(lecture.id) { mutableStateOf(lecture.unit) }
@@ -493,13 +493,20 @@ private fun LectureView(app: MainActivity, lecture: Lecture) {
     val hasContent = result != null && (result.notes.isNotBlank() || result.transcript.isNotBlank())
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
         Text(title(lecture, result), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        val unitLabel = if (app.isPreviewLecture(lecture)) "Sample lecture" else if (lecture.unit == INBOX) "Inbox" else lecture.unit
-        Text(listOf(date(lecture), unitLabel).filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+        val folderId = lecture.folder.ifBlank { lecture.unit }
+        val folderName = when {
+            app.isPreviewLecture(lecture) -> "Sample"
+            folderId.isBlank() -> "No folder"
+            else -> app.libraryCourses.firstOrNull { it.id == folderId }?.name ?: if (folderId == INBOX) "Inbox" else folderId
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(date(lecture), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            RinFolderBadge(folderName) { onMenu(RinMenu.MoveLecture(lecture)) }
+        }
         if (result?.status != "done" || !hasContent) {
-            Spacer(Modifier.height(20.dp))
-            Surface(shape = pageShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                LectureStatus(app, lecture, result, courses, course, { course = it }, idle)
-            }
+            Spacer(Modifier.height(28.dp))
+            LectureStatus(app, lecture, result, courses, course, { course = it }, idle)
         }
         if (result != null && hasContent) {
             Spacer(Modifier.height(16.dp))
@@ -523,21 +530,20 @@ private fun LectureStatus(
 ) {
     val uploading = app.busy == "Uploading"
     val failed = result?.status == "failed"
-    val stage = when { result?.status == "done" -> 3; lecture.submitted -> 2; uploading -> 1; else -> 0 }
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        RinStatusTrack(stage, working = uploading || (lecture.submitted && !failed && result?.status != "done"), failed = failed)
-        if (lecture.submitted) {
-            RinButton(if (app.busy == "Checking for notes") "Checking…" else "Check for notes", { app.refresh(lecture) }, kind = RinButtonKind.Soft, enabled = idle)
-        } else if (app.account == null) {
-            RinButton("Sign in to send", { app.accountOpen = true }, kind = RinButtonKind.Soft)
-        } else if (!uploading) {
-            if (lecture.unit.isBlank()) {
-                Text("Choose a course", style = MaterialTheme.typography.labelLarge)
-                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val processing = uploading || (lecture.submitted && !failed && result?.status != "done")
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Nothing to read or tick off: a breathing mark while it works, a warning mark if it could not.
+        if (processing) RinProcessingMark()
+        else if (failed) Box(Modifier.size(72.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.error.copy(alpha = .1f)),
+            contentAlignment = Alignment.Center) { Glyph("warning", "Failed", tint = MaterialTheme.colorScheme.error, size = 30.dp) }
+        if (!lecture.submitted) {
+            if (app.account == null) RinButton("Sign in to send", { app.accountOpen = true }, kind = RinButtonKind.Soft)
+            else if (!uploading) {
+                if (lecture.unit.isBlank()) Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     courses.forEach { item -> RinChoiceRow(item.name, item.id == course, idle) { onCourseSelected(item.id) } }
                 }
+                RinButton("Send to Rin", { app.sendRecording(lecture, course) }, enabled = idle && course.isNotBlank())
             }
-            RinButton("Send to Rin", { app.sendRecording(lecture, course) }, enabled = idle && course.isNotBlank())
         }
     }
 }

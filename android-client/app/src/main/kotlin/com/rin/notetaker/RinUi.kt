@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -334,5 +336,47 @@ internal fun RinSettingRow(label: String, detail: String? = null, onClick: (() -
         }
         Spacer(Modifier.width(12.dp))
         trailing()
+    }
+}
+
+/**
+ * A small wordless mark for a note that is on its way: a warm sphere that breathes, with one ripple. When the notes
+ * are ready this goes away and the text takes its place.
+ */
+@Composable
+internal fun RinProcessingMark(modifier: Modifier = Modifier) {
+    val dark = rinDark()
+    val infinite = rememberInfiniteTransition(label = "Processing")
+    val breath by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(1500, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
+    val ripple by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "Ripple")
+    val glow = if (dark) Color(0xFFF9F6EF) else Color(0xFFF2B35A)
+    Canvas(modifier.size(112.dp).semantics { contentDescription = "Processing" }) {
+        val c = center
+        val r = (22f + 4f * breath).dp.toPx()
+        drawCircle(Brush.radialGradient(0f to glow.copy(alpha = .38f), 1f to Color.Transparent, center = c, radius = r * 2.4f), r * 2.4f, c)
+        drawCircle(glow.copy(alpha = (1f - ripple) * (1f - ripple) * .5f), r * (1.1f + .9f * ripple), c, style = Stroke(2.dp.toPx() * (1f - ripple) + 1f))
+        val lit = Offset(c.x - .3f * r, c.y - .34f * r)
+        drawCircle(Brush.radialGradient(0f to if (dark) Color.White else Color(0xFFFFF1CF), .35f to if (dark) Color(0xFFF9F6EF) else Color(0xFFFFD68C),
+            .7f to if (dark) Color(0xFFD9D1C2) else glow, 1f to if (dark) Color(0xFF9A9284) else Color(0xFFC77B1E), center = lit, radius = 1.5f * r), r, c)
+    }
+}
+
+/** Where a note lives. Tapping it opens the folder picker, so filing a note is one tap from the note itself. */
+@Composable
+internal fun RinFolderBadge(name: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(if (pressed) .96f else 1f, spring(dampingRatio = 1f, stiffness = 700f), label = "Badge press")
+    Row(Modifier.graphicsLayer { scaleX = press; scaleY = press }.heightIn(min = 40.dp).clip(CircleShape).background(colors.surfaceContainer)
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = "Change folder", onClick = onClick)
+        .padding(start = 12.dp, end = 10.dp).semantics { contentDescription = "Folder: $name. Change folder" },
+        verticalAlignment = Alignment.CenterVertically) {
+        Glyph("folder", tint = colors.onSurface, size = 18.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+        Spacer(Modifier.width(2.dp))
+        Box(Modifier.graphicsLayer { rotationZ = -90f }) { Glyph("back", tint = colors.onSurfaceVariant, size = 16.dp) }
     }
 }

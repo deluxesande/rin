@@ -313,17 +313,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Polls until the lecture is processed, so notes appear on their own. A check mark marks it done. */
+    private val watching = mutableSetOf<String>()
+
     private fun watch(lecture: Lecture) {
         val client = api ?: return
+        if (!watching.add(lecture.id)) return
         jobs.launch {
-            repeat(60) {
-                delay(4000)
-                val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: return@repeat
-                content = content + (lecture.id to result)
-                if (result.status == "done" || result.status == "failed") {
-                    showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
-                    return@launch
+            try {
+                repeat(60) {
+                    delay(4000)
+                    val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: return@repeat
+                    content = content + (lecture.id to result)
+                    if (result.status == "done" || result.status == "failed") {
+                        showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
+                        return@launch
+                    }
                 }
+            } finally {
+                watching.remove(lecture.id)
             }
         }
     }
@@ -341,7 +348,10 @@ class MainActivity : ComponentActivity() {
 
     internal fun openLecture(lecture: Lecture) {
         selected = lecture.id
-        if (!isPreviewLecture(lecture) && lecture.submitted && owner() == lecture.owner) refresh(lecture)
+        if (!isPreviewLecture(lecture) && lecture.submitted && owner() == lecture.owner) {
+            refresh(lecture)
+            if (content[lecture.id]?.status != "done") watch(lecture)
+        }
     }
 
     internal fun isPreviewLecture(lecture: Lecture) = folderPreview && lecture == previewLecture

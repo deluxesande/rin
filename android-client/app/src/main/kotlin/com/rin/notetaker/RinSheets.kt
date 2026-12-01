@@ -223,38 +223,6 @@ internal fun RinToastHost(toast: RinToast?, onDismiss: (Long) -> Unit, modifier:
     }
 }
 
-/** Where a lecture is in its life, shown as a line that fills as it goes: saved, sent, processing, ready. */
-@Composable
-internal fun RinStatusTrack(stage: Int, working: Boolean, failed: Boolean, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val labels = listOf("Saved", "Sent", "Processing", "Ready")
-    val pulse by rememberInfiniteTransition(label = "Status pulse").animateFloat(.55f, 1f,
-        infiniteRepeatable(tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Status pulse value")
-    Column(modifier.semantics(mergeDescendants = true) { contentDescription = if (failed) "Failed" else labels[stage]; liveRegion = LiveRegionMode.Polite }) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            labels.forEachIndexed { i, _ ->
-                val done = i < stage || (i == stage && stage == labels.lastIndex && !failed)
-                val here = i == stage
-                val fill by animateFloatAsState(if (done) 1f else 0f, spring(dampingRatio = 1f, stiffness = 300f), label = "Dot fill")
-                Box(Modifier.size(26.dp).clip(CircleShape).background(colors.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(26.dp).graphicsLayer { scaleX = fill; scaleY = fill }.background(colors.onSurface, CircleShape))
-                    if (done) Glyph("check", tint = colors.surface, size = 16.dp)
-                    else if (here) Box(Modifier.size(10.dp).graphicsLayer { val s = if (working) pulse else 1f; scaleX = s; scaleY = s; alpha = if (working) pulse else 1f }
-                        .background(if (failed) colors.error else colors.onSurface, CircleShape))
-                }
-                if (i < labels.lastIndex) {
-                    val line by animateFloatAsState(if (i < stage) 1f else 0f, tween(420, easing = settle), label = "Line fill")
-                    Box(Modifier.weight(1f).height(3.dp).padding(horizontal = 6.dp).clip(CircleShape).background(colors.surfaceContainerHigh)) {
-                        Box(Modifier.fillMaxSize().graphicsLayer { scaleX = line; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f) }.background(colors.onSurface))
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(if (failed) "Failed" else labels[stage], color = if (failed) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-    }
-}
-
 /** Choose which microphone Rin records with. Asked once; changeable later in Account. */
 @Composable
 internal fun RinMicSheet(choices: List<MicChoice>, current: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
