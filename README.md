@@ -19,7 +19,7 @@ The Rin codebase is proprietary and closed source. The journey is built in publi
 
 This repository is private and holds the work in progress:
 
-- `python-backend/`: the Python (FastAPI) backend service
+- `python-backend/`: the Python (FastAPI) backend service. See the [audio optimization handoff](python-backend/tests/AUDIO_OPTIMIZATION.md) for the next experiment and benchmark evidence.
 - `android-client/`: the Kotlin mobile proof of concept (just started)
 
 ## Tech stack
