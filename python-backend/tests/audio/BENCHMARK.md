@@ -2,7 +2,7 @@
 
 **Completed capped baseline, scheduling and decoder experiments:** [results/VERDICT.md](results/VERDICT.md). Measurements are saved under `results/`. Neither decoder variant met the overall 2×/non-regression target; production is unchanged.
 
-Benchmark the existing pipeline before changing it. Run from `python-backend/`:
+Benchmark the existing pipeline before changing it. For live processes, stage timings, and queue waits, see the [benchmark monitor](../BENCHMARK_MONITOR.md). Run from `python-backend/`:
 
 ```sh
 uv run --offline python -m tests.audio.check_benchmark
