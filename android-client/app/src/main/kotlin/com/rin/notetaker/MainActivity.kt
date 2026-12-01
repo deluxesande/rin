@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -54,7 +55,19 @@ class MainActivity : ComponentActivity() {
         private set
     internal var currentCourse by mutableStateOf<Course?>(null)
     internal var selected by mutableStateOf<String?>(null)
-    internal var settingsOpen by mutableStateOf(false)
+    internal var settingsOpen by mutableStateOf(false)   // the Settings tab
+    internal var accountOpen by mutableStateOf(false)    // sign-in and server, opened from the profile button
+
+    // Preferences. Each is saved the moment it changes.
+    internal var themeMode by mutableIntStateOf(0)       // 0 follow the phone, 1 light, 2 dark
+        private set
+    internal var haptics by mutableStateOf(true)
+        private set
+    internal var autoProcess by mutableStateOf(true)
+        private set
+    internal fun setThemeMode(mode: Int) { themeMode = mode; prefs.edit().putInt("theme", mode).apply() }
+    internal fun setHaptics(on: Boolean) { haptics = on; prefs.edit().putBoolean("haptics", on).apply() }
+    internal fun setAutoProcess(on: Boolean) { autoProcess = on; prefs.edit().putBoolean("auto_process", on).apply() }
     internal var recordingSince by mutableStateOf<Long?>(null)
         private set
     internal var busy by mutableStateOf("")
@@ -150,6 +163,9 @@ class MainActivity : ComponentActivity() {
         recorder = VoiceRecorder(this, store)
         micKey = prefs.getString("mic_key", null)
         showMicReadout = prefs.getBoolean("mic_readout", false)
+        themeMode = prefs.getInt("theme", 0)
+        haptics = prefs.getBoolean("haptics", true)
+        autoProcess = prefs.getBoolean("auto_process", true)
         folderPreview = BuildConfig.DEBUG && intent.getBooleanExtra("rin.preview_folder", false)
         if (folderPreview) content = mapOf(previewLecture.id to previewContent)
         store.purgeAllTrashed()
@@ -210,7 +226,7 @@ class MainActivity : ComponentActivity() {
             lectures = store.list()
         }
         // Processing never waits on a choice: send straight away, to the folder's course or to the Inbox.
-        if (send && api != null) sendRecording(lecture, lecture.unit.ifBlank { INBOX })
+        if (send && api != null && autoProcess) sendRecording(lecture, lecture.unit.ifBlank { INBOX })
     }
 
     fun signIn(apiAddress: String, authAddress: String, email: String, password: String) = task("Signing in") {
@@ -219,7 +235,7 @@ class MainActivity : ComponentActivity() {
         api = client
         account = user
         prefs.edit().putString("api", apiAddress.trim()).putString("auth", authAddress.trim()).apply()
-        settingsOpen = false
+        accountOpen = false
     }
 
     /** Debug builds only: pair with python-backend/compose.android-dev.yaml. */
@@ -230,7 +246,7 @@ class MainActivity : ComponentActivity() {
         api = client
         account = user
         prefs.edit().putString("api", apiAddress.trim()).apply()
-        settingsOpen = false
+        accountOpen = false
     }
 
     private fun loadFolders() {
@@ -319,7 +335,7 @@ class MainActivity : ComponentActivity() {
         currentCourse = null
         selected = null
         content = if (folderPreview) mapOf(previewLecture.id to previewContent) else emptyMap()
-        settingsOpen = false
+        accountOpen = false
         message = "Signed out. Recordings stay on this device."
     }
 

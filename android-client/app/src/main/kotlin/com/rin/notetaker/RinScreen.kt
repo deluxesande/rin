@@ -95,7 +95,17 @@ internal sealed interface RinMenu {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RinScreen(app: MainActivity) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
+    val systemDark = isSystemInDarkTheme()
+    val useDark = when (app.themeMode) { 1 -> false; 2 -> true; else -> systemDark }
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect {
+        val window = (view.context as android.app.Activity).window
+        val bars = androidx.core.view.WindowCompat.getInsetsController(window, view)
+        bars.isAppearanceLightStatusBars = !useDark
+        bars.isAppearanceLightNavigationBars = !useDark
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalRinDark provides useDark, LocalRinHaptics provides app.haptics) {
+    MaterialTheme(colorScheme = if (useDark) dark else light) {
       Box(Modifier.fillMaxSize()) {
         val selected = app.libraryLectures.firstOrNull { it.id == app.selected && app.visible(it) }
         val recording = app.recordingSince
@@ -105,12 +115,13 @@ internal fun RinScreen(app: MainActivity) {
         val back: () -> Unit = {
             app.message = ""
             when {
+                app.accountOpen -> app.accountOpen = false
                 app.settingsOpen -> app.settingsOpen = false
                 app.selected != null -> app.selected = null
                 else -> app.currentCourse = null
             }
         }
-        val subpage = selected != null || app.currentCourse != null
+        val subpage = selected != null || app.currentCourse != null || app.accountOpen
         BackHandler(subpage || app.settingsOpen || recording != null) {
             if (recording != null) app.stopRecording() else back()
         }
@@ -118,25 +129,26 @@ internal fun RinScreen(app: MainActivity) {
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 // Top-level tabs carry their own large heading, so only subpages get a header.
-                if (app.settingsOpen || subpage) RinHeader(when {
-                    app.settingsOpen -> "Account"
+                if (subpage) RinHeader(when {
+                    app.accountOpen -> "Account"
                     selected != null -> "Lecture"
                     else -> app.currentCourse?.name.orEmpty()
                 }, if (subpage && recording == null) back else null) {
-                    if (recording == null && !app.settingsOpen) {
+                    if (recording == null && !app.accountOpen) {
                         val target = if (selected != null) RinMenu.ForLecture(selected) else app.currentCourse?.let { RinMenu.ForFolder(it) }
                         if (target != null) RinIconButton("more", "More actions", { menu = target })
                     }
                 }
             },
             bottomBar = {
-                if (selected == null) RinNavBar(if (app.settingsOpen) NAV_ACCOUNT else tab, recording, app.busy.isNotEmpty() || app.isPreviewCourse,
+                if (selected == null) RinNavBar(if (app.settingsOpen && !app.accountOpen) NAV_SETTINGS else tab, recording, app.busy.isNotEmpty() || app.isPreviewCourse,
                     app::recordingAmplitude, onStart = app::startRecording, onStop = { app.stopRecording() }) { destination ->
                     app.message = ""
                     app.selected = null
                     app.currentCourse = null
-                    app.settingsOpen = destination == NAV_ACCOUNT
-                    if (destination != NAV_ACCOUNT) tab = destination
+                    app.accountOpen = false
+                    app.settingsOpen = destination == NAV_SETTINGS
+                    if (destination != NAV_SETTINGS) tab = destination
                 }
             },
         ) { insets ->
@@ -147,7 +159,8 @@ internal fun RinScreen(app: MainActivity) {
                 if (app.busy.isNotBlank()) RinProgress()
                 Box(Modifier.fillMaxSize()) {
                     when {
-                        app.settingsOpen -> AccountView(app)
+                        app.accountOpen -> AccountView(app)
+                        app.settingsOpen -> SettingsView(app)
                         selected != null -> key(selected.id) { LectureView(app, selected) }
                         else -> key(app.currentCourse?.id, tab) { LibraryView(app, tab, listView, { menu = it }) { listView = it } }
                     }
@@ -159,6 +172,7 @@ internal fun RinScreen(app: MainActivity) {
         if (BuildConfig.DEBUG && app.showMicReadout && recording != null) MicReadout(app, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
         RinToastHost(app.toast, app::dismissToast, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
       }
+    }
     }
 }
 
@@ -226,8 +240,11 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMe
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         if (scope == null) Spacer(Modifier.height(20.dp))
-        if (scope == null) Text(when (section) { NAV_NOTES -> "Notes"; NAV_COURSES -> "Courses"; else -> "Library" },
-            style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+        if (scope == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(when (section) { NAV_NOTES -> "Notes"; NAV_COURSES -> "Courses"; else -> "Library" }, Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+            RinAvatar(app.account?.name) { app.accountOpen = true }
+        }
         else if (!app.isPreviewCourse) Text(scope.id, style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
@@ -266,7 +283,7 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMe
         if (showLectures && filtered.isEmpty() && (visibleCourses.isEmpty() || term.isBlank())) {
             if (term.isNotBlank()) RinEmptyState("search", "No matches", "Try another title, course or date.")
             else RinEmptyState("mic", "No lectures yet", "Tap the mic to record your first one.") {
-                if (app.account == null) RinButton("Connect Rin", { app.settingsOpen = true }, kind = RinButtonKind.Soft)
+                if (app.account == null) RinButton("Connect Rin", { app.accountOpen = true }, kind = RinButtonKind.Soft)
             }
         }
         val shown = if (showLectures) filtered else emptyList()
@@ -309,7 +326,7 @@ private fun Section(label: String) {
 @Composable
 private fun CourseFolder(course: Course, lectures: List<Lecture>, contents: Map<String, LectureContent>, modifier: Modifier, tint: Int?, onMore: () -> Unit, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = rinDark()
     val back = tint?.let { lerp(folderTints[it.coerceIn(0, folderTints.lastIndex)], colors.surface, if (dark) .72f else 0f) } ?: colors.surfaceContainerHigh
     val front = tint?.let { lerp(folderTints[it.coerceIn(0, folderTints.lastIndex)], colors.surface, if (dark) .82f else .55f) } ?: colors.surfaceContainer
     Column(modifier.clip(pageShape).combinedClickable(role = Role.Button, onClick = open, onLongClick = onMore)) {
@@ -368,11 +385,11 @@ private fun PaperPreview(title: String, excerpt: String, caption: String, modifi
 private const val NAV_HOME = 0
 private const val NAV_NOTES = 1
 private const val NAV_COURSES = 2
-private const val NAV_ACCOUNT = 3
+private const val NAV_SETTINGS = 3
 
 private class NavDestination(val id: Int, val glyph: String, val label: String)
 private val leadingDestinations = listOf(NavDestination(NAV_HOME, "home", "Home"), NavDestination(NAV_NOTES, "notes", "Notes"))
-private val trailingDestinations = listOf(NavDestination(NAV_COURSES, "folder", "Courses"), NavDestination(NAV_ACCOUNT, "account", "Account"))
+private val trailingDestinations = listOf(NavDestination(NAV_COURSES, "folder", "Courses"), NavDestination(NAV_SETTINGS, "settings", "Settings"))
 
 private val BAR_ROW = 76.dp
 private val IDLE_LIFT = 14.dp     // the idle mic already sits raised in a cradle cut from the bar
@@ -413,7 +430,7 @@ private fun RinNavBar(
             leadingDestinations.forEach { NavSlot(it, selected == it.id, !active) { onSelect(it.id) } }
             Box(Modifier.weight(1f).height(BAR_ROW), contentAlignment = Alignment.Center) {
                 Box(Modifier.offset { IntOffset(0, -(IDLE_LIFT.toPx() + (ORB_LIFT - IDLE_LIFT).toPx() * presence).roundToInt()) }, contentAlignment = Alignment.Center) {
-                    if (presence > 0f) RecordingSignal(lastStart, readAmplitude, presence, isSystemInDarkTheme(), Modifier.drawsOutsideLayout(380.dp))
+                    if (presence > 0f) RecordingSignal(lastStart, readAmplitude, presence, rinDark(), Modifier.drawsOutsideLayout(380.dp))
                     RecordControl(active, recordDisabled, onStart, onStop)
                 }
             }
@@ -444,15 +461,16 @@ private fun RowScope.NavSlot(destination: NavDestination, selected: Boolean, ena
 @Composable
 private fun RecordControl(active: Boolean, disabled: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = rinDark()
+    val hapticsOn = LocalRinHaptics.current
     val spec = tween<Color>(320, easing = CubicBezierEasing(.23f, 1f, .32f, 1f))
     // The disc hands over to the orb as it grows; the icon keeps its shape, size and weight throughout.
     val fill by animateColorAsState(if (active) Color.Transparent else colors.onSurface, spec, label = "Mic fill")
     val ink by animateColorAsState(if (active && !dark) Color.White else colors.surface, spec, label = "Mic icon")
     val enabled = active || !disabled
     val haptic = LocalHapticFeedback.current
-    val begin = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onStart() }
-    val finish = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onStop() }
+    val begin = { if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress); onStart() }
+    val finish = { if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onStop() }
     Box(Modifier.size(56.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }.clip(CircleShape).background(fill)
         .combinedClickable(enabled = enabled, role = Role.Button, onClick = if (active) finish else begin,
             onClickLabel = if (active) "Stop and save" else "Record lecture",
@@ -511,7 +529,7 @@ private fun LectureStatus(
         if (lecture.submitted) {
             RinButton(if (app.busy == "Checking for notes") "Checking…" else "Check for notes", { app.refresh(lecture) }, kind = RinButtonKind.Soft, enabled = idle)
         } else if (app.account == null) {
-            RinButton("Sign in to send", { app.settingsOpen = true }, kind = RinButtonKind.Soft)
+            RinButton("Sign in to send", { app.accountOpen = true }, kind = RinButtonKind.Soft)
         } else if (!uploading) {
             if (lecture.unit.isBlank()) {
                 Text("Choose a course", style = MaterialTheme.typography.labelLarge)
@@ -533,20 +551,6 @@ private fun AccountView(app: MainActivity) {
     val user = app.account
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Glyph("mic", size = 22.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Microphone", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                Text(if (app.micKey == null) "Not chosen yet" else app.micName(), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            }
-            RinButton("Change", { app.openMicPicker() }, kind = RinButtonKind.Text)
-        }
-        if (BuildConfig.DEBUG) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Show mic level while recording", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            RinSwitch(app.showMicReadout, app::setMicReadout, "Show mic level while recording")
-        }
         Text(if (user == null) "Connect to Rin" else user.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         if (user != null) {
             Text("Recordings are sent to ${app.savedApi}. Signing out does not delete local audio.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -562,6 +566,47 @@ private fun AccountView(app: MainActivity) {
             if (BuildConfig.DEBUG) RinButton("Use dev account (skip sign-in)", { app.devSignIn(api) }, Modifier.fillMaxWidth(),
                 RinButtonKind.Soft, app.busy.isBlank() && api.isNotBlank())
         }
+    }
+}
+
+@Composable
+private fun SettingsView(app: MainActivity) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        Spacer(Modifier.height(0.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+            RinAvatar(app.account?.name) { app.accountOpen = true }
+        }
+        RinSettingsGroup("Recording") {
+            RinSettingRow("Microphone", if (app.micKey == null) "Not chosen yet" else app.micName(), { app.openMicPicker() }) {
+                RinButton("Change", { app.openMicPicker() }, kind = RinButtonKind.Text)
+            }
+            RinSettingRow("Process automatically", "Send each recording for notes as soon as you stop.") {
+                RinSwitch(app.autoProcess, app::setAutoProcess, "Process automatically")
+            }
+        }
+        RinSettingsGroup("Appearance") {
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Text("Theme", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(10.dp))
+                RinSegmented(app.themeMode, app::setThemeMode, listOf("Follow phone", "Light", "Dark"), 88.dp, itemHeight = 38.dp) { i, _, ink ->
+                    Text(listOf("Auto", "Light", "Dark")[i], color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            RinSettingRow("Haptics", "A light tick when you record and open menus.") { RinSwitch(app.haptics, app::setHaptics, "Haptics") }
+        }
+        RinSettingsGroup("Account") {
+            RinSettingRow(app.account?.name ?: "Not signed in", app.account?.let { "Signed in" } ?: "Sign in to send recordings to Rin.", { app.accountOpen = true }) {
+                Box(Modifier.graphicsLayer { rotationZ = 180f }) { Glyph("back", tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp) }
+            }
+        }
+        if (BuildConfig.DEBUG) RinSettingsGroup("Developer") {
+            RinSettingRow("Show mic level while recording", "A pill with the live microphone and level.") {
+                RinSwitch(app.showMicReadout, app::setMicReadout, "Show mic level while recording")
+            }
+        }
+        Text("Rin ${BuildConfig.VERSION_NAME}", Modifier.padding(start = 6.dp, bottom = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium)
     }
 }
 

@@ -90,7 +90,8 @@ internal fun RinSheet(onDismiss: () -> Unit, content: @Composable (closeThen: ((
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    LaunchedEffect(Unit) { shown = true; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    val hapticsOn = LocalRinHaptics.current
+    LaunchedEffect(Unit) { shown = true; if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     val t by animateFloatAsState(if (shown && !closing) 1f else 0f, spring(dampingRatio = 1f, stiffness = 420f), label = "Sheet")
     val closeThen: (() -> Unit) -> Unit = { next -> if (!closing) { closing = true; scope.launch { delay(170); next() } } }
     val swallow = remember { MutableInteractionSource() }

@@ -61,6 +61,8 @@ Paper and search use 12 dp corners. Give the folder back a tab silhouette and th
 - **Empty states:** a centred icon tile that floats gently, a title, at most one short line, and one action. Search with no results uses the search icon; an empty library uses the mic; no folders uses the folder.
 - **Recording pipeline:** stopping a recording never asks a question. A recording made inside a folder is filed there; otherwise it goes to an automatic Inbox. Either way it uploads and starts processing immediately, and finished notes appear on their own with a wordless check. Sorting into a folder is optional and can happen later.
 
+- **Profile and settings:** the profile button (the student's initial, or a person icon when signed out) sits at the top right of Library, Notes, Courses and Settings, and opens Account (sign-in and server). The fourth nav slot is Settings: microphone, automatic processing, theme (Auto, Light, Dark), haptics, and a developer section in debug builds. Preferences apply immediately and are remembered.
+
 ## Do's and Don'ts
 
 - Distinguish **Saved on device**, **Uploading**, **Processing**, and **Notes ready**. Do not style a transfer acknowledgment as a finished document.

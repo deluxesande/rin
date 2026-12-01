@@ -293,3 +293,46 @@ internal fun RinEmptyState(icon: String, title: String, body: String? = null, ac
         action()
     }
 }
+
+/** The theme the app is actually using (the phone's, or the one chosen in Settings). */
+internal val LocalRinDark = androidx.compose.runtime.compositionLocalOf { false }
+internal val LocalRinHaptics = androidx.compose.runtime.compositionLocalOf { true }
+
+@Composable
+internal fun rinDark(): Boolean = LocalRinDark.current
+
+/** The profile button: the student's initial when signed in, a person otherwise. */
+@Composable
+internal fun RinAvatar(name: String?, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(44.dp).clip(CircleShape).background(colors.surfaceContainer)
+        .clickable(role = Role.Button, onClickLabel = "Account", onClick = onClick), contentAlignment = Alignment.Center) {
+        val initial = name?.trim()?.firstOrNull()?.uppercaseChar()
+        if (initial != null) Text(initial.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        else Glyph("account", "Account", size = 22.dp)
+    }
+}
+
+/** A titled group of settings rows on one soft card. */
+@Composable
+internal fun RinSettingsGroup(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth()) {
+        Text(title, Modifier.padding(start = 6.dp, bottom = 8.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(colors.surfaceContainer).padding(horizontal = 16.dp, vertical = 4.dp), content = content)
+    }
+}
+
+/** One row: label, optional detail, and a control on the right. */
+@Composable
+internal fun RinSettingRow(label: String, detail: String? = null, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+        }
+        Spacer(Modifier.width(12.dp))
+        trailing()
+    }
+}
