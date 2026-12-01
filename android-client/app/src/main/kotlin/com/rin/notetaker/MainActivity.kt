@@ -239,6 +239,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Debug builds only: pair with python-backend/compose.android-dev.yaml. */
+    /** Re-fetches account profile and course list from the server. Called by pull-to-refresh. */
+    internal fun refreshAccount() = task("Refreshing") {
+        val client = api ?: return@task
+        val updated = runCatching { withContext(Dispatchers.IO) { client.account() } }.getOrElse { showToast(ToastKind.Error, "Could not refresh"); return@task }
+        account = updated
+    }
+
     fun devSignIn(apiAddress: String) = task("Connecting") {
         check(BuildConfig.DEBUG) { "Dev accounts exist only in debug builds." }
         val client = RinApi(apiAddress, apiAddress, DEV_STUDENT)

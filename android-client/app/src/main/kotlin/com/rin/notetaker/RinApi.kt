@@ -34,7 +34,7 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
     /** Debug only: the backend must run with AUTH_ALLOW_INSECURE_DEV=true. Skips sign-in entirely. */
     fun devAccount(): Account = account()
 
-    private fun account(): Account {
+    internal fun account(): Account {
         val profile = JSONObject(get("/me"))
         val units = JSONArray(get("/units"))
         val courses = List(units.length()) { i -> units.getJSONObject(i).let { Course(it.getString("id"), it.getString("name")) } }

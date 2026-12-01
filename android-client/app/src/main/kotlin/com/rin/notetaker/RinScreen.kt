@@ -22,6 +22,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -219,6 +221,7 @@ private fun RinMenus(app: MainActivity, menu: RinMenu?, setMenu: (RinMenu?) -> U
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMenu: (RinMenu) -> Unit, onListViewChange: (Boolean) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -238,6 +241,9 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMe
             listOf(title(lecture, app.content[lecture.id]), lecture.unit, courseNames[lecture.unit].orEmpty(), date(lecture))
                 .any { it.contains(term, ignoreCase = true) }
     }
+    val refreshing = app.busy == "Refreshing"
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = { app.refreshAccount() }, state = pullState, modifier = Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         if (scope == null) Spacer(Modifier.height(20.dp))
         if (scope == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -314,6 +320,7 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMe
         }
         Spacer(Modifier.height(24.dp))
     }
+    } // PullToRefreshBox
 }
 
 private fun lectureCount(count: Int) = if (count == 1) "1 lecture" else "$count lectures"
