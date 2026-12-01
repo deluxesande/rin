@@ -2,6 +2,8 @@
 
 Use this page to resume Rin's audio performance and scheduling work. [Issue #8](https://github.com/deluxesande/rin/issues/8) tracks the experiments; this page is the repository entry point for the next experiment and the evidence behind it.
 
+**Current next step:** the dedicated lane passed the two-core paper and burst-throughput gates, but no paper probe overlapped notes processing. [Repeat with explicit paper/notes contention and longer, realistically paced traffic](jobs/DEDICATED_LANE_BENCHMARK.md#results) before deciding whether to offer it as an opt-in policy. Production defaults are unchanged.
+
 ## Read before changing the audio pipeline or worker pool
 
 Read these in order. Follow the linked verdicts and benchmark methods, not just the latest headline numbers. Open raw results when selecting fixtures, checking a claim, or comparing runs.
@@ -11,13 +13,14 @@ Read these in order. Follow the linked verdicts and benchmark methods, not just 
 3. **Delivery prerequisite:** [segmented lecture API](../API.md#post-transcriptstranscript_idfinish), [recovery test](api/check_segmented_delivery.py), and [transcript rebuild measurements](transcripts/REBUILD_BENCHMARK.md). The rebuild speedup is for a database operation, not the whole lecture.
 4. **Concurrent workload:** [lecture pool method and verdict](jobs/LECTURE_POOL_BENCHMARK.md) and [per-run results](jobs/lecture-pool-results.json). The two-worker static split met the paper wait target in later staggered trials at the cost of audio throughput.
 5. **Rejected scheduling candidate:** [priority borrowing method and verdict](jobs/PRIORITY_BORROW_BENCHMARK.md) and [per-run results](jobs/priority-borrow-results.json). Borrowing failed the wait and throughput gates because running audio jobs cannot yield to newly arrived papers.
-6. **Measurement tooling:** [benchmark monitor usage](https://github.com/deluxesande/rin/blob/d10c3ca661a038b2d6add041a6536128b102eaa8/python-backend/tests/BENCHMARK_MONITOR.md). Use it where available without modifying the dashboard for this experiment.
+6. **Measurement tooling:** [benchmark monitor usage](https://github.com/deluxesande/rin/blob/d10c3ca661a038b2d6add041a6536128b102eaa8/python-backend/tests/BENCHMARK_MONITOR.md). Use it where available without modifying the dashboard for scheduling experiments.
+7. **Dedicated lane trial:** [method and verdict](jobs/DEDICATED_LANE_BENCHMARK.md) and [per-run results](jobs/dedicated-lane-results.json).
 
 The historical links are pinned because the audio strategy and dashboard are in separate PRs ([#9](https://github.com/deluxesande/rin/pull/9), [#11](https://github.com/deluxesande/rin/pull/11)). Prefer current checked-in versions if those documents are present locally. The delivery and workload work is in [#12](https://github.com/deluxesande/rin/pull/12), [#13](https://github.com/deluxesande/rin/pull/13), and [#14](https://github.com/deluxesande/rin/pull/14).
 
 ## Next experiment: add a dedicated lane without removing audio capacity
 
-**Question:** Can two audio workers plus one dedicated paper/notes worker meet the paper wait gate while retaining mixed-mode audio throughput? Keep Vosk and production defaults unchanged. Make worker roles benchmark-only until the evidence supports a deployment decision.
+**Trial plan (completed; see the [verdict](jobs/DEDICATED_LANE_BENCHMARK.md#results)):** Can two audio workers plus one dedicated paper/notes worker meet the paper wait gate while retaining mixed-mode audio throughput? Keep Vosk and production defaults unchanged. Make worker roles benchmark-only until the evidence supports a deployment decision.
 
 1. Compare **two mixed workers** against **two audio + one paper/notes worker** on the same two physical cores. Keep PostgreSQL, MinIO, the Vosk model, fixture set, pacing, and Gemini stub identical. If the dedicated lane misses the throughput gate and CPU is constrained, repeat **both configurations** on four physical cores with that same workload; don't compare the four-core candidate to the two-core control for the gate.
 2. Extend the headless harness to longer, paced, overlapping lectures with staggered paper submissions during active audio and notes work. Run at least three paired repetitions per core count you test, alternating mode order. Record the arrival schedule, fixture hashes, revision, resource limits, and whether service processes share the worker resource budget.
