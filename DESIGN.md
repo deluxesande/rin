@@ -1,0 +1,60 @@
+---
+name: Rin for Android
+description: A lecture library built around course folders and readable pages.
+colors:
+  light-surface: "#FBFAF8"
+  light-folder-front: "#F1EFEC"
+  light-folder-back: "#E7E5E1"
+  light-text: "#212529"
+  light-primary: "#344C65"
+  light-action-surface: "#E2EBF4"
+  light-action-ink: "#23384E"
+  dark-surface: "#181A1C"
+  dark-folder-front: "#232629"
+  dark-folder-back: "#313439"
+  dark-text: "#F2F0EE"
+  dark-primary: "#AFCBE6"
+  dark-action-surface: "#324A61"
+  dark-action-ink: "#E2EBF4"
+  recording-light: "#FFFCF5"
+  recording-atmosphere: "#999792"
+---
+
+# Rin for Android
+
+## Overview
+
+Rin is a document library, not a dashboard. Quiet.md is the visual reference: courses are folders with pages inside, and lectures are documents. This system covers the Android phone app only.
+
+## Colors
+
+Use warm neutrals for the library and distinct light and dark Material 3 schemes. Muted blue marks library actions and selection. Recording uses only neutral light: warm white on dark screens and a pale warm amber on light screens so it stays visible. No blue, no dark orb. The same button stays in place for start and stop. [RinScreen.kt](android-client/app/src/main/kotlin/com/rin/notetaker/RinScreen.kt) defines the Compose roles.
+
+## Typography
+
+Use Material 3 type roles and Android font scaling. `headlineLarge` is the Library heading; `headlineMedium` names the open lecture; `bodyLarge` is for reading notes and transcripts. Section titles and paper-preview titles are semibold. Save the display scale for the recording timer.
+
+## Layout
+
+Use 20 dp library gutters and two phone columns with a 12 dp gap in Grid view. List view shows the same folders and lectures as full-width rows with their counts or state and date. A course opens a screen rather than revealing a sidebar. Leave room past the last document for the bottom-centered mic control. The reader and account form are single columns.
+
+## Elevation & Depth
+
+A darker folder back, a slightly rotated sheet, the paper preview, and a lighter front create depth through overlap. Use a thin outline on paper rather than drop shadows.
+
+While recording, the mic becomes a shaded sphere: a bright upper-left, a deeper rim, a small specular highlight and warm bounce light from below, inside a separate soft halo. It has no border, ring or hard outline. The sphere grows out of the button with a critically damped spring; speech drives its size, edge ripple and halo with a fast attack and slow release. In dark mode it is pearl rather than amber. The halo stays within the bottom third of the screen.
+
+## Shapes
+
+Paper and search use 12 dp corners. Give the folder back a tab silhouette and the front rounded top corners. Empty folders contain no sample papers.
+
+## Components
+
+- **Folder:** course name and lecture count on the front; the latest local lecture can supply the inset preview. The artwork is decorative for screen readers.
+- **Lecture preview:** title, real notes excerpt if available, state, and date. The open lecture keeps upload or processing controls visible until there is finished text to read.
+- **Recorder:** tap or hold the centered mic to start; tap the same mic again to stop and save. The icon keeps the same shape, size and weight in both states; only the disc behind it becomes the orb. The library remains undimmed behind the localized bottom light. No visible recording text, timer, or extra buttons. Screen readers announce recording state and the stop/save action; Android Back also stops and saves. Reduced motion keeps the light static.
+
+## Do's and Don'ts
+
+- Distinguish **Saved on device**, **Uploading**, **Processing**, and **Notes ready**. Do not style a transfer acknowledgment as a finished document.
+- Keep the notes and transcript at reading size, not at preview size. Use the native Back behavior and keep tap targets at least 48 dp.

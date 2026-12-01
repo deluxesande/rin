@@ -20,7 +20,7 @@ The Rin codebase is proprietary and closed source. The journey is built in publi
 This repository is private and holds the work in progress:
 
 - `python-backend/`: the Python (FastAPI) backend service
-- `android-client/`: the Kotlin mobile proof of concept (just started)
+- [`android-client/`](android-client/README.md): the Android library and lecture recorder (Kotlin / Jetpack Compose)
 
 ## Tech stack
 
@@ -32,10 +32,7 @@ A high-level view of the documented stack:
 | Backend | Python (FastAPI), a separate service for AI logic |
 | Database | Postgres with pgvector, for past papers and student memory |
 
-Still exploring (nothing is committed yet):
-
-- A mobile proof of concept using Kotlin
-- Offline audio processing using Vosk
+The Android recorder saves audio locally first. Rin's hosted workers use Vosk to transcribe uploaded segments.
 
 ## Repository layout
 
@@ -43,7 +40,7 @@ Still exploring (nothing is committed yet):
 .
 ├── README.md
 ├── python-backend/     FastAPI backend service
-└── android-client/     Kotlin mobile proof of concept
+└── android-client/     Android library and lecture recorder
 ```
 
 ## License
