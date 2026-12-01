@@ -60,6 +60,8 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -153,8 +155,25 @@ internal fun RinScreen(app: MainActivity) {
             }
         }
         RinMenus(app, menu) { menu = it }
+        if (app.micPickerOpen) RinMicSheet(remember { app.micChoices() }, app.micKey, app::chooseMic, app::dismissMicPicker)
+        if (BuildConfig.DEBUG && app.showMicReadout && recording != null) MicReadout(app, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
         RinToastHost(app.toast, app::dismissToast, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
       }
+    }
+}
+
+/** Debug builds only: which microphone is live and what level it hears, so a still orb can be told from a dead mic. */
+@Composable
+private fun MicReadout(app: MainActivity, modifier: Modifier) {
+    val name = remember { app.micName() }
+    val level by produceState(Int.MIN_VALUE) { while (true) { delay(200); value = app.recordingAmplitude() } }
+    val colors = MaterialTheme.colorScheme
+    val db = if (level <= 1) "no signal" else "${(20 * kotlin.math.log10(level / 32767.0)).toInt()} dB"
+    Row(modifier.clip(CircleShape).background(colors.onSurface.copy(alpha = .86f)).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Glyph("mic", tint = colors.surface, size = 16.dp)
+        Spacer(Modifier.width(8.dp))
+        Text("$name · $db", color = colors.surface, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 
@@ -519,6 +538,20 @@ private fun AccountView(app: MainActivity) {
     val user = app.account
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Glyph("mic", size = 22.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Microphone", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                Text(if (app.micKey == null) "Not chosen yet" else app.micName(), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            }
+            RinButton("Change", { app.openMicPicker() }, kind = RinButtonKind.Text)
+        }
+        if (BuildConfig.DEBUG) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Show mic level while recording", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            RinSwitch(app.showMicReadout, app::setMicReadout, "Show mic level while recording")
+        }
         Text(if (user == null) "Connect to Rin" else user.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         if (user != null) {
             Text("Recordings are sent to ${app.savedApi}. Signing out does not delete local audio.", color = MaterialTheme.colorScheme.onSurfaceVariant)

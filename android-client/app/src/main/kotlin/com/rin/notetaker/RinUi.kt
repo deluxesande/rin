@@ -255,3 +255,16 @@ internal fun RinProgress(modifier: Modifier = Modifier) {
             androidx.compose.ui.geometry.CornerRadius(size.height / 2))
     }
 }
+
+/** A pill switch whose thumb slides on a critically damped spring. */
+@Composable
+internal fun RinSwitch(checked: Boolean, onChange: (Boolean) -> Unit, label: String) {
+    val colors = MaterialTheme.colorScheme
+    val travel by animateDpAsState(if (checked) 22.dp else 0.dp, spring(dampingRatio = 1f, stiffness = 600f), label = "Switch thumb")
+    val track by animateColorAsState(if (checked) colors.onSurface else colors.surfaceContainerHigh, tween(180), label = "Switch track")
+    Box(Modifier.size(width = 52.dp, height = 30.dp).clip(CircleShape).background(track)
+        .selectable(selected = checked, role = Role.Switch, onClick = { onChange(!checked) })
+        .semantics { contentDescription = label }.padding(3.dp)) {
+        Box(Modifier.offset(x = travel).size(24.dp).background(if (checked) colors.surface else colors.onSurfaceVariant, CircleShape))
+    }
+}

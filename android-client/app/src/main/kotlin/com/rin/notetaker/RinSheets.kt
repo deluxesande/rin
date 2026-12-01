@@ -252,3 +252,35 @@ internal fun RinStatusTrack(stage: Int, working: Boolean, failed: Boolean, modif
         Text(if (failed) "Failed" else labels[stage], color = if (failed) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+/** Choose which microphone Rin records with. Asked once; changeable later in Account. */
+@Composable
+internal fun RinMicSheet(choices: List<MicChoice>, current: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    var picked by remember { mutableStateOf(current ?: choices.firstOrNull { it.key != "auto" }?.key ?: "auto") }
+    RinSheet(onDismiss) { closeThen ->
+        Text("Choose a microphone", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text("You only choose once. Change it any time in Account.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(14.dp))
+        Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            choices.forEach { choice ->
+                val selected = picked == choice.key
+                val fill by animateColorAsState(if (selected) colors.primaryContainer else colors.surfaceContainer, tween(180, easing = settle), label = "Mic row")
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(fill)
+                    .clickable(role = Role.RadioButton) { picked = choice.key }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Glyph("mic", tint = if (selected) colors.onPrimaryContainer else colors.onSurface, size = 22.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(choice.label, style = MaterialTheme.typography.titleMedium, color = if (selected) colors.onPrimaryContainer else colors.onSurface)
+                        if (choice.detail.isNotBlank()) Text(choice.detail, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (selected) Glyph("check", tint = colors.onPrimaryContainer, size = 20.dp)
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        RinButton("Use this microphone", { closeThen { onPick(picked) } }, Modifier.fillMaxWidth())
+    }
+}

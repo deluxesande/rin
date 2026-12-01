@@ -29,6 +29,8 @@ private val quietSuccesses = setOf("Saved on this device.", "Upload accepted. Ri
     "Signed out. Recordings stay on this device.")
 private const val DEV_STUDENT = "00000000-0000-4000-8000-00000000a0d1"
 
+internal class MicChoice(val key: String, val label: String, val detail: String, val info: android.media.AudioDeviceInfo?)
+
 class MainActivity : ComponentActivity() {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var store: LectureStore
@@ -56,6 +58,58 @@ class MainActivity : ComponentActivity() {
         private set
     internal var busy by mutableStateOf("")
         private set
+    // One-time microphone choice. null means the tester has not picked yet, so the first recording asks.
+    internal var micKey by mutableStateOf<String?>(null)
+        private set
+    internal var micPickerOpen by mutableStateOf(false)
+        private set
+    private var startAfterPick = false
+    // Debug-only tester aid, off unless switched on in Account: a pill with the live mic name and level while recording.
+    internal var showMicReadout by mutableStateOf(false)
+        private set
+    internal fun setMicReadout(on: Boolean) {
+        showMicReadout = on
+        prefs.edit().putBoolean("mic_readout", on).apply()
+    }
+    @Volatile private var lastPeak = 0
+    private var meterJob: Job? = null
+
+    internal fun micChoices(): List<MicChoice> {
+        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val usable = setOf(android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+        val devices = audio.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS).filter { it.type in usable }.map {
+            val kind = when (it.type) {
+                android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Built-in microphone"
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headset"
+                android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "USB microphone"
+                else -> "Bluetooth microphone"
+            }
+            MicChoice("${it.type}|${it.address}|${it.productName}", kind, it.productName?.toString().orEmpty(), it)
+        }
+        return listOf(MicChoice("auto", "Automatic", "Let Android choose", null)) + devices
+    }
+
+    internal fun micName(): String = micChoices().firstOrNull { it.key == micKey }?.label ?: "Automatic"
+
+    internal fun openMicPicker(startAfter: Boolean = false) {
+        startAfterPick = startAfter
+        micPickerOpen = true
+    }
+
+    internal fun dismissMicPicker() {
+        micPickerOpen = false
+        startAfterPick = false
+    }
+
+    internal fun chooseMic(key: String) {
+        micKey = key
+        prefs.edit().putString("mic_key", key).apply()
+        micPickerOpen = false
+        if (startAfterPick) { startAfterPick = false; startRecording() }
+    }
+
     internal var toast by mutableStateOf<RinToast?>(null)
         private set
     private var toastSeq = 0L
@@ -92,6 +146,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = LectureStore(this)
         recorder = VoiceRecorder(this, store)
+        micKey = prefs.getString("mic_key", null)
+        showMicReadout = prefs.getBoolean("mic_readout", false)
         folderPreview = BuildConfig.DEBUG && intent.getBooleanExtra("rin.preview_folder", false)
         if (folderPreview) content = mapOf(previewLecture.id to previewContent)
         store.purgeAllTrashed()
@@ -107,13 +163,18 @@ class MainActivity : ComponentActivity() {
             mic.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        if (micKey == null) { openMicPicker(startAfter = true); return }
         message = ""
         runCatching {
-            recorder.start(currentCourse?.takeUnless(::isLocalFolder)?.id.orEmpty(), owner()) { error ->
+            val device = micChoices().firstOrNull { it.key == micKey }?.info
+            recorder.start(currentCourse?.takeUnless(::isLocalFolder)?.id.orEmpty(), owner(), device) { error ->
                 stopRecording(send = !error)
                 if (error) message = "The microphone was interrupted. Check whether the recording was saved."
             }
             recordingSince = SystemClock.elapsedRealtime()
+            // One reader of the recorder's peak meter: it resets on every read, so the orb and the debug readout share this.
+            meterJob?.cancel()
+            meterJob = jobs.launch { while (true) { lastPeak = recorder.peakAmplitude(); delay(33) } }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             recordingLimit = jobs.launch {
                 delay(25 * 60 * 1000L)
@@ -122,13 +183,15 @@ class MainActivity : ComponentActivity() {
         }.onFailure { message = "Could not start the microphone. Check privacy settings and try again." }
     }
 
-    internal fun recordingAmplitude(): Int = recorder.peakAmplitude()
+    internal fun recordingAmplitude(): Int = lastPeak
 
     fun stopRecording(send: Boolean = true) {
         if (recordingSince == null) return
         recordingSince = null
         recordingLimit?.cancel()
         recordingLimit = null
+        meterJob?.cancel()
+        lastPeak = 0
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val saved = runCatching { recorder.stop() }
         lectures = store.list()

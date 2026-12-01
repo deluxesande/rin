@@ -58,7 +58,7 @@ internal class VoiceRecorder(private val context: Context, private val store: Le
     private var active: Lecture? = null
 
     @Suppress("DEPRECATION")
-    fun start(unit: String, owner: String, onLimitOrError: (Boolean) -> Unit): Lecture {
+    fun start(unit: String, owner: String, device: android.media.AudioDeviceInfo?, onLimitOrError: (Boolean) -> Unit): Lecture {
         check(active == null)
         val lecture = store.newLecture().copy(unit = unit, owner = owner)
         store.save(lecture)
@@ -66,6 +66,7 @@ internal class VoiceRecorder(private val context: Context, private val store: Le
         val media = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
         try {
             media.setAudioSource(MediaRecorder.AudioSource.MIC)
+            if (device != null && Build.VERSION.SDK_INT >= 28) media.setPreferredDevice(device)
             media.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             media.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             media.setAudioChannels(1)
