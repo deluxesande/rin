@@ -2,7 +2,7 @@
 
 Use this page to resume Rin's audio performance and scheduling work. [Issue #8](https://github.com/deluxesande/rin/issues/8) tracks the experiments; this page is the repository entry point for the next experiment and the evidence behind it.
 
-**Current next step:** the dedicated lane passed the two-core paper and burst-throughput gates, but no paper probe overlapped notes processing. [Repeat with explicit paper/notes contention and longer, realistically paced traffic](jobs/DEDICATED_LANE_BENCHMARK.md#results) before deciding whether to offer it as an opt-in policy. Production defaults are unchanged.
+**Current decision:** keep mixed as the default. The dedicated lane isolated papers from audio, but a [targeted contention trial](jobs/NOTES_CONTENTION_BENCHMARK.md#results) showed that slow notes can still block papers past two seconds. If a two-second target under notes load is required, compare a paper-only and a notes-only worker (retaining both audio workers) against the shared lane on a longer, realistically paced workload. Agree on a resource budget before considering an opt-in policy.
 
 ## Read before changing the audio pipeline or worker pool
 
@@ -15,6 +15,7 @@ Read these in order. Follow the linked verdicts and benchmark methods, not just 
 5. **Rejected scheduling candidate:** [priority borrowing method and verdict](jobs/PRIORITY_BORROW_BENCHMARK.md) and [per-run results](jobs/priority-borrow-results.json). Borrowing failed the wait and throughput gates because running audio jobs cannot yield to newly arrived papers.
 6. **Measurement tooling:** [benchmark monitor usage](https://github.com/deluxesande/rin/blob/d10c3ca661a038b2d6add041a6536128b102eaa8/python-backend/tests/BENCHMARK_MONITOR.md). Use it where available without modifying the dashboard for scheduling experiments.
 7. **Dedicated lane trial:** [method and verdict](jobs/DEDICATED_LANE_BENCHMARK.md) and [per-run results](jobs/dedicated-lane-results.json).
+8. **Paper/notes contention:** [targeted probe method and verdict](jobs/NOTES_CONTENTION_BENCHMARK.md) and [per-run results](jobs/notes-contention-results.json).
 
 The historical links are pinned because the audio strategy and dashboard are in separate PRs ([#9](https://github.com/deluxesande/rin/pull/9), [#11](https://github.com/deluxesande/rin/pull/11)). Prefer current checked-in versions if those documents are present locally. The delivery and workload work is in [#12](https://github.com/deluxesande/rin/pull/12), [#13](https://github.com/deluxesande/rin/pull/13), and [#14](https://github.com/deluxesande/rin/pull/14).
 
