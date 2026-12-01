@@ -30,7 +30,17 @@ def check_live():
     monitor = [sys.executable, "-m", "tests.benchmark_monitor"]
     with tempfile.TemporaryDirectory() as tmp:
         status = Path(tmp) / "live.json"
-        child = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(60)'])"
+        child = """
+import subprocess
+import sys
+from tests.benchmark_events import emit, phase
+emit("progress", label="Test benchmark")
+with phase("Setup"):
+    pass
+emit("jobs", rows=[{"kind": "audio", "status": "queued", "queue_seconds": 2, "elapsed_seconds": 2}])
+with phase("Waiting"):
+    subprocess.run([sys.executable, '-c', 'import time; time.sleep(60)'])
+"""
         command = [*monitor, "run", "--status", str(status), "--interval", "0.1", "--json",
             "--", sys.executable, "-c", child]
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as runner:
@@ -39,11 +49,16 @@ def check_live():
                 while time.monotonic() < deadline:
                     if status.exists():
                         frame = json.loads(status.read_text())
-                        if len(frame["processes"]) >= 2 and frame["cpu_cores"] is not None:
+                        if len(frame["processes"]) >= 2 and frame["cpu_cores"] is not None and frame["progress"]["active"]:
                             break
                     time.sleep(0.05)
                 else:
                     raise AssertionError("No live sample with nested processes")
+                progress = frame["progress"]
+                assert progress["label"] == "Test benchmark"
+                assert progress["active"]["name"] == "Waiting" and progress["active"]["seconds"] > 0
+                assert progress["phase_totals_seconds"]["Setup"] > 0
+                assert progress["jobs"][0]["queue_seconds"] == 2
                 pids = {row["pid"] for row in frame["processes"]}
                 assert runner.pid not in pids
                 assert any(row["parent"] in pids for row in frame["processes"])

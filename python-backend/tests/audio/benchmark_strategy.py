@@ -21,6 +21,7 @@ from services.ai import transcription
 from services.audio import chunking
 from services.audio.encoding import encode_all
 from tests.audio.benchmark import load_cases, word_error_rate
+from tests.benchmark_events import emit, phase
 
 
 def recognition_windows(chunks: list[AudioSegment], window_ms: int) -> list[AudioSegment]:
@@ -73,8 +74,9 @@ def measure(audio: Path, reference: str | None, upload_seconds: int, recognition
             backend: str, binary: Path | None, model: Path | None, threads: int) -> dict:
     # Decode a source fixture once to lossless PCM; upload/network behavior is replayed, not live.
     start = time.perf_counter()
-    raw = chunking.ffmpeg(["-i", str(audio), "-vn"])
-    source = AudioSegment(data=raw, sample_width=2, frame_rate=chunking.SAMPLE_RATE, channels=1)
+    with phase("Decode source"):
+        raw = chunking.ffmpeg(["-i", str(audio), "-vn"])
+        source = AudioSegment(data=raw, sample_width=2, frame_rate=chunking.SAMPLE_RATE, channels=1)
     source_decode_seconds = time.perf_counter() - start
     segment_ms = upload_seconds * 1000 if upload_seconds else len(source)
     texts: list[str | None] = []
@@ -88,15 +90,20 @@ def measure(audio: Path, reference: str | None, upload_seconds: int, recognition
             recording = folder / "segment.wav"
             part.export(recording, format="wav")
             started = time.perf_counter()
-            chunks, duration_ms = chunking.chunk_audio(recording)
-            encode_all([chunk.audio for chunk in chunks], folder)
-            windows = recognition_windows([chunk.audio for chunk in chunks], recognition_seconds * 1000)
+            with phase("Chunk and clean"):
+                chunks, duration_ms = chunking.chunk_audio(recording)
+            with phase("Encode Opus"):
+                encode_all([chunk.audio for chunk in chunks], folder)
+            with phase("Build recognition windows"):
+                windows = recognition_windows([chunk.audio for chunk in chunks], recognition_seconds * 1000)
             transcribe_start = time.perf_counter()
             if backend == "vosk":
-                result = transcription.transcribe_all(windows)
+                with phase("Transcribe (Vosk)"):
+                    result = transcription.transcribe_all(windows)
             else:
                 assert binary is not None and model is not None
-                result = whisper_transcribe(windows, binary, model, threads)
+                with phase("Transcribe (Whisper)"):
+                    result = whisper_transcribe(windows, binary, model, threads)
             ended = time.perf_counter()
             texts.extend(result)
             segments.append({"offset_ms": offset, "duration_ms": duration_ms, "storage_chunks": len(chunks),
@@ -115,7 +122,8 @@ def measure(audio: Path, reference: str | None, upload_seconds: int, recognition
         "failed_transcripts": sum(text is None for text in texts),
         "queue_replays": [replay_queue(durations, processing, count) for count in [1, 2]]}
     if reference is not None:
-        report["word_error_rate"] = round(word_error_rate(reference, " ".join(text or "" for text in texts)), 4)
+        with phase("Score transcript"):
+            report["word_error_rate"] = round(word_error_rate(reference, " ".join(text or "" for text in texts)), 4)
     return report
 
 
@@ -133,6 +141,9 @@ def main():
     args = parser.parse_args()
     if args.runs < 1 or args.upload_seconds < 0 or args.threads < 1:
         parser.error("Runs/threads must be positive; upload seconds must be nonnegative")
+    upload = f"{args.upload_seconds}s uploads" if args.upload_seconds else "whole upload"
+    label = f"Strategy · {args.backend} · {args.recognition_seconds}s windows · {upload}"
+    emit("progress", label=label)
     if args.backend == "whisper":
         if args.threads > cpu_limit():
             parser.error("Whisper threads must not exceed the effective available CPUs")
@@ -140,7 +151,8 @@ def main():
             parser.error("Whisper requires existing --binary and --model files")
         args.binary, args.model = args.binary.resolve(), args.model.resolve()
     else:
-        transcription.check_config()
+        with phase("Load Vosk model"):
+            transcription.check_config()
     report = {"backend": args.backend, "upload_seconds": args.upload_seconds,
         "recognition_seconds": args.recognition_seconds, "threads": args.threads if args.backend == "whisper" else 1,
         "model": args.model.name if args.model else settings.VOSK_MODEL,
@@ -149,9 +161,11 @@ def main():
         "queue_replay_is_simulated": True,
         "queue_replay_assumes_contention_free_service_times": True,
         "upload_network_and_database_costs_included": False, "complete": False, "cases": []}
-    for audio, reference in load_cases(args.manifest):
+    cases = load_cases(args.manifest)
+    for case, (audio, reference) in enumerate(cases, 1):
         runs = []
-        for _ in range(args.runs):
+        for run in range(args.runs):
+            emit("progress", label=f"{label} · case {case}/{len(cases)} · run {run + 1}/{args.runs}")
             runs.append(measure(audio, reference, args.upload_seconds, args.recognition_seconds,
                 args.backend, args.binary, args.model, args.threads))
             print(f"{audio.name}: {runs[-1]['total_pipeline_seconds']} s, WER {runs[-1].get('word_error_rate')}", flush=True)

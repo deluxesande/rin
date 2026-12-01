@@ -12,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from tests.benchmark_events import EVENT_FILE, Progress
 from tests.benchmark_processes import cgroup_path, get_limits, get_processes, group_metrics, process_metrics, sample_group
 
 DEFAULT_STATUS = Path(".benchmark-data/live.json")
@@ -28,10 +29,11 @@ def draw(frame: dict, as_json: bool) -> None:
     group = frame["cgroup"]
     quota = group["cpu_quota_cores"]
     cpu = frame["cpu_cores"]
-    cpu_text = "sampling" if cpu is None else f"{cpu:.2f} cores"
+    cpu_text = "–" if cpu is None else f"{cpu:.2f} cores"
+    rss = mib(frame["rss_bytes"] if frame["state"] == "running" else None)
     lines = [f"RIN BENCHMARK  ·  {frame['state'].upper()}  ·  {frame['elapsed_seconds']:.1f}s",
         f"Benchmark processes: {cpu_text}  |  sampled peak {frame['peak_cpu_cores']:.2f} cores  |"
-        f"  summed RSS {mib(frame['rss_bytes'])} (peak {mib(frame['peak_rss_bytes'])})",
+        f"  summed RSS {rss} (peak {mib(frame['peak_rss_bytes'])})",
         f"Launch limits: {group['affinity_cpus']} affinity CPUs  |  quota {quota if quota is not None else '–'} cores",
         f"Launch cgroup (may be shared): memory {mib(group['memory_bytes'])} / {mib(group['memory_limit_bytes'])}  |"
         f"  throttled periods +{display(group['throttled_periods'])}  |  OOM kills +{display(group['oom_kills'])}"]
@@ -39,7 +41,25 @@ def draw(frame: dict, as_json: bool) -> None:
         lines.append("No recent samples; the sampler may have stopped.")
     if frame["exit_code"] is not None:
         lines.append(f"Exit code: {frame['exit_code']}")
-    lines.extend(["", "    PID    PPID   STATE  THREADS    CORES         RSS  PROCESS"])
+    capacity = min(group["affinity_cpus"], quota) if quota is not None else group["affinity_cpus"]
+    if cpu is not None and cpu >= 0.9 * capacity:
+        lines.append("CPU: near the launch CPU limit in this sample.")
+    progress = frame.get("progress", {})
+    if label := progress.get("label"):
+        lines.append(f"\n{label}")
+    if active := progress.get("active"):
+        lines.append(f"Current: {active['name']}  ·  {active['seconds']:.1f}s")
+    if totals := progress.get("phase_totals_seconds"):
+        ranked = sorted(totals.items(), key=lambda entry: entry[1], reverse=True)
+        lines.append("Completed stages (run totals, slowest first): " +
+            "  |  ".join(f"{name} {seconds:.2f}s" for name, seconds in ranked))
+    for row in progress.get("jobs", []):
+        wait, elapsed = row["queue_seconds"], row["elapsed_seconds"]
+        wait_text = "–" if wait is None else f"{wait:.2f}s"
+        kind = "notes" if row["kind"] == "text" else row["kind"]
+        lines.append(f"  {kind:>5} {row['status']:<10} queued for {wait_text:<8}  elapsed {elapsed:.2f}s")
+    if frame["processes"]:
+        lines.extend(["", "    PID    PPID   STATE  THREADS    CORES         RSS  PROCESS"])
     for row in frame["processes"][:15]:
         cores = "–" if row["cpu_cores"] is None else f"{row['cpu_cores']:.2f}"
         name = "".join(char if char.isprintable() else "?" for char in row["name"])
@@ -93,13 +113,15 @@ def run(args: argparse.Namespace) -> int:
             log_path = status.with_suffix(status.suffix + ".log")
             os.replace(log.name, log_path)
             print(f"Benchmark output: {log_path}", file=sys.stderr)
-            return monitor(args, status, log)
+            with tempfile.NamedTemporaryFile(mode="r", encoding="utf-8", dir=status.parent) as events:
+                return monitor(args, status, log, events)
 
 
-def monitor(args: argparse.Namespace, status: Path, log) -> int:
+def monitor(args: argparse.Namespace, status: Path, log, events) -> int:
     group = cgroup_path()
     limits = get_limits(group)
     baseline = sample_group(group)
+    progress = Progress()
     started = previous_at = time.monotonic()
     previous = []
     peak_cpu, peak_rss = 0.0, 0
@@ -113,7 +135,8 @@ def monitor(args: argparse.Namespace, status: Path, log) -> int:
     handlers = {sig: signal.signal(sig, request_stop) for sig in signals}
     try:
         with subprocess.Popen(args.command, stdin=subprocess.DEVNULL, stdout=log,
-            stderr=subprocess.STDOUT, start_new_session=True) as process:
+            stderr=subprocess.STDOUT, start_new_session=True,
+            env={**os.environ, EVENT_FILE: events.name}) as process:
             try:
                 while True:
                     code = stop(process, interrupted) if interrupted else process.poll()
@@ -126,11 +149,13 @@ def monitor(args: argparse.Namespace, status: Path, log) -> int:
                     peak_cpu = max(peak_cpu, cpu or 0)
                     peak_rss = max(peak_rss, rss)
                     exit_code = 128 - code if code is not None and code < 0 else code
+                    progress.read(events)
                     frame = {"state": "running" if code is None else "finished", "exit_code": exit_code,
                         "sampled_at": time.time(), "elapsed_seconds": now - started,
                         "interval_seconds": args.interval, "cpu_cores": cpu, "rss_bytes": rss,
                         "peak_cpu_cores": peak_cpu, "peak_rss_bytes": peak_rss, "processes": rows,
-                        "cgroup": group_metrics(sample_group(group), baseline, limits)}
+                        "cgroup": group_metrics(sample_group(group), baseline, limits),
+                        "progress": progress.snapshot(now, running=code is None)}
                     publish(status, frame)
                     if args.json or sys.stdout.isatty() or exit_code is not None:
                         draw(frame, args.json)

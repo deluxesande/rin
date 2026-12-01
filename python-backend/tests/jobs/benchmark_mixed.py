@@ -23,6 +23,7 @@ from services.papers.add import add_paper
 from services.storage import s3
 from services.transcripts.add import add_transcript
 from services.units.add import add_unit
+from tests.benchmark_events import emit, phase
 from tests.testdb import test_db
 from tests.teststorage import test_bucket
 from workers import __main__ as worker
@@ -126,13 +127,19 @@ def collect(queued_at, workers, deadline):
             rows = db.execute(select(Job.id, Job.kind, Job.status, Job.claimed_at, Job.attempts)
                 .where(Job.id.in_(queued_at.keys() - done.keys()))).all()
             now = db.scalar(select(func.clock_timestamp()))
+        active = []
         for job_id, kind, status, claimed_at, attempts in rows:
             if status == "failed" or attempts > 1:
                 raise RuntimeError(f"Benchmark {kind} job failed or retried")
+            elapsed = round((now - queued_at[job_id]).total_seconds(), 3)
+            wait = round((claimed_at - queued_at[job_id]).total_seconds(), 3) if claimed_at else None
             if status != "done":
+                active.append({"kind": kind, "status": status, "queue_seconds": elapsed if status == "queued" else wait,
+                    "elapsed_seconds": elapsed})
                 continue
-            done[job_id] = {"kind": kind, "queue_seconds": round((claimed_at - queued_at[job_id]).total_seconds(), 3),
-                "observed_total_seconds": round((now - queued_at[job_id]).total_seconds(), 3)}
+            done[job_id] = {"kind": kind, "queue_seconds": wait, "observed_total_seconds": elapsed}
+        emit("jobs", rows=active + [{"kind": job["kind"], "status": "done", "queue_seconds": job["queue_seconds"],
+            "elapsed_seconds": job["observed_total_seconds"]} for job in done.values()])
         if len(done) == len(queued_at):
             return [done[job_id] for job_id in queued_at]
         time.sleep(POLL_SECONDS)
@@ -140,25 +147,30 @@ def collect(queued_at, workers, deadline):
 
 
 def benchmark(audio, mode="mixed"):
+    emit("progress", label=f"Mixed queue · {mode} mode · {WORKERS} workers · Gemini stubbed")
     ctx = multiprocessing.get_context("spawn")
     with test_db(), test_bucket():
         workers = []
         open_db()
         try:
-            student, audio_ids, paper_id, notes_lecture = seed(audio)
-            ready = [ctx.Event() for _ in range(WORKERS)]
-            kinds = ["mixed", "mixed"] if mode == "mixed" else ["audio", "non-audio"]
-            for event, kind in zip(ready, kinds):
-                process = ctx.Process(target=run_worker, args=(settings.S3_BUCKET, event, kind))
-                process.start()
-                workers.append(process)
-            if not all(event.wait(15) for event in ready):
-                raise RuntimeError("Benchmark workers did not load the Vosk model")
+            with phase("Seed jobs and upload fixtures"):
+                student, audio_ids, paper_id, notes_lecture = seed(audio)
+            with phase("Start workers"):
+                ready = [ctx.Event() for _ in range(WORKERS)]
+                kinds = ["mixed", "mixed"] if mode == "mixed" else ["audio", "non-audio"]
+                for event, kind in zip(ready, kinds):
+                    process = ctx.Process(target=run_worker, args=(settings.S3_BUCKET, event, kind))
+                    process.start()
+                    workers.append(process)
+                if not all(event.wait(15) for event in ready):
+                    raise RuntimeError("Benchmark workers did not load the Vosk model")
             deadline = time.monotonic() + 900
-            queued_at = dict.fromkeys(audio_ids, queue_audio(audio_ids))
-            queued_at.update(queue_probes(audio_ids, paper_id, notes_lecture, student, deadline,
-                WORKERS if mode == "mixed" else 1))
-            return collect(queued_at, workers, deadline)
+            with phase("Wait for audio worker saturation"):
+                queued_at = dict.fromkeys(audio_ids, queue_audio(audio_ids))
+                queued_at.update(queue_probes(audio_ids, paper_id, notes_lecture, student, deadline,
+                    WORKERS if mode == "mixed" else 1))
+            with phase("Drain job queue"):
+                return collect(queued_at, workers, deadline)
         finally:
             for process in workers:
                 process.terminate()

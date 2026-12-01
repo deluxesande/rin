@@ -48,7 +48,7 @@ def main():
             transcription.model.cache_clear()
             sys.argv = [__file__, "--manifest", str(args.manifest), "--runs", str(args.runs),
                 "--output", str(args.output)]
-            benchmark.main()
+            benchmark.main(label=f"Vosk decoder · beam {args.beam:g} · max active {args.max_active}")
             report = json.loads(args.output.read_text())
             report["decoder"] = {"beam": args.beam, "max_active": args.max_active,
                 "source_model": source.name, "experimental": True}
