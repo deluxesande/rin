@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = LectureStore(this)
         recorder = VoiceRecorder(this, store)
-        folderPreview = BuildConfig.DEBUG && intent.getBooleanExtra("rin.preview_folder", true)
+        folderPreview = BuildConfig.DEBUG && intent.getBooleanExtra("rin.preview_folder", false)
         if (folderPreview) content = mapOf(previewLecture.id to previewContent)
         store.purgeAllTrashed()
         lectures = store.list()
