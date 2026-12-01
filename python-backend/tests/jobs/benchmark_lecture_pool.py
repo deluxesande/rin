@@ -36,7 +36,12 @@ from workers.paper import PaperExtraction, PaperQuestion
 UNIT = "POOL 101"
 GEMINI_SECONDS = 0.25
 POLL_SECONDS = 0.25
-WORKERS = 2
+ROLES = {
+    "mixed": ("mixed", "mixed"),
+    "split": ("audio", "non-audio"),
+    "priority-borrow": ("audio", "priority-borrow"),
+    "dedicated": ("audio", "audio", "non-audio"),
+}
 PAPER_TARGET_SECONDS = 2.0
 BORROW_GRACE_SECONDS = 2.0
 
@@ -241,7 +246,8 @@ def collect(lectures: list[str], submitted: dict[str, datetime], completed: dict
                 raise RuntimeError("Audio fixture produced no speech chunks; use a speech recording")
             queued = submitted.get(row.id, row.created_at)
             done[row.id] = {"kind": row.kind, "lecture": row.transcript_id, "attempts": row.attempts,
-                "queue_seconds": (row.claimed_at - queued).total_seconds(), "observed": completed.get(row.id, observed)}
+                "queue_seconds": (row.claimed_at - queued).total_seconds(), "claimed": row.claimed_at,
+                "observed": completed.get(row.id, observed)}
             if row.duration_ms:
                 durations[row.id] = row.duration_ms
         if len(done) == len(submitted) + len(lectures):
@@ -281,18 +287,30 @@ def paper_probes(client, student, offsets: list[float], origin: float) -> list[t
     return submitted
 
 
-def exercise(client, fixtures, lectures, workers, completed, context, role, fault_pipe, delay, timeout, offsets):
+def exercise(client, fixtures, lectures, workers, completed, context, roles, fault_pipe, delay, timeout, offsets,
+             segment_interval):
     deadline = time.monotonic() + timeout
     started = now()
+    first_wave = time.monotonic()
+    waves = []
     print(f"Submitting first segments for {len(lectures)} concurrent lectures", file=sys.stderr)
     with ThreadPoolExecutor(max_workers=len(lectures) + 1) as senders:
-        submitted = dict(senders.map(lambda lecture: upload_segment(client, lecture, 0, fixtures[0]), lectures))
-        wait_for_claims(list(submitted), WORKERS if role == "mixed" else 1, deadline, workers)
-        print("Audio pool busy; queueing paper and declaring final segment counts", file=sys.stderr)
+        def upload_wave(seq):
+            jobs = dict(senders.map(lambda lecture: upload_segment(client, lecture, seq, fixtures[seq]), lectures))
+            waves.append([round((at - started).total_seconds(), 3) for at in jobs.values()])
+            return jobs
+
+        submitted = upload_wave(0)
+        wait_for_claims(list(submitted), sum(role in {"mixed", "audio"} for role in roles), deadline, workers)
+        print("Audio pool busy; queueing paper probes", file=sys.stderr)
         probe_origin = time.monotonic()
-        paper_id, paper_at = upload_paper(client, lectures[0][0])
-        submitted[paper_id] = paper_at
+        first_paper = upload_paper(client, lectures[0][0])
         more_papers = senders.submit(paper_probes, client, lectures[0][0], offsets, probe_origin)
+        for seq in range(1, len(fixtures) - 1):
+            time.sleep(max(0, first_wave + seq * segment_interval - time.monotonic()))
+            submitted.update(upload_wave(seq))
+        if segment_interval:
+            time.sleep(max(0, first_wave + (len(fixtures) - 1) * segment_interval - time.monotonic()))
         recording_ended = now()
         for student, lecture in lectures:
             result = request(client, student, f"/transcripts/{lecture}/finish", {"expected_segments": len(fixtures)})
@@ -305,12 +323,13 @@ def exercise(client, fixtures, lectures, workers, completed, context, role, faul
             recovery_job = fault_pipe.recv()
             print("Killing one claimed worker and simulating the stale-claim deadline", file=sys.stderr)
             recover_worker(workers[0], recovery_job)
-            workers[0] = start_worker(context, role)
+            workers[0] = start_worker(context, roles[0])
         time.sleep(delay)
         print("Submitting delayed tails", file=sys.stderr)
-        submitted.update(senders.map(lambda lecture: upload_segment(client, lecture, 1, fixtures[1]), lectures))
-        submitted.update(more_papers.result())
-    last_upload = now()
+        submitted.update(upload_wave(len(fixtures) - 1))
+        papers = [first_paper, *more_papers.result()]
+        submitted.update(papers)
+    last_upload = max(submitted.values())
     print("Waiting for audio, paper, and notes to drain", file=sys.stderr)
     done, durations, drained = collect([lecture for _, lecture in lectures], submitted, completed,
         recovery_job, workers, deadline)
@@ -326,17 +345,29 @@ def exercise(client, fixtures, lectures, workers, completed, context, role, faul
     waits = [done[job_id]["queue_seconds"] for job_id in submitted if done[job_id]["kind"] == "paper"]
     metrics["paper_queue_wait"] = distribution(waits)
     metrics["papers_over_target"] = sum(wait > PAPER_TARGET_SECONDS for wait in waits)
+    metrics["paper_submitted_after_start_seconds"] = [round((at - started).total_seconds(), 3) for _, at in papers]
+    metrics["audio_submitted_after_start_seconds"] = waves
+    metrics["papers_submitted_during_observed_notes_work"] = sum(
+        any(job["claimed"] <= at < job["observed"] for job in done.values() if job["kind"] == "text")
+        for _, at in papers)
+    metrics["jobs_completed"] = {kind: sum(job["kind"] == kind for job in done.values())
+        for kind in ("audio", "paper", "text")}
+    metrics["retries"] = sum(job["attempts"] - 1 for job in done.values())
     last_audio = max(job["observed"] for job in done.values() if job["kind"] == "audio")
     metrics["burst_audio_hours_per_wall_hour"] = round(sum(durations.values()) / 1000 / (last_audio - started).total_seconds(), 3)
+    if segment_interval:
+        recording_seconds = (recording_ended - started).total_seconds()
+        completed_ms = sum(ms for job_id, ms in durations.items() if done[job_id]["observed"] <= recording_ended)
+        metrics["paced_audio_hours_per_wall_hour"] = round(completed_ms / 1000 / recording_seconds, 3)
+        metrics["paced_window_seconds"] = round(recording_seconds, 3)
     if recovery_job and done[recovery_job]["attempts"] != 2:
         raise RuntimeError("The killed worker's job was not processed on its second claim")
     return metrics
 
 
-def benchmark(fixtures, count, mode, inject_restart, delay, timeout, offsets):
+def benchmark(fixtures, count, mode, inject_restart, delay, timeout, offsets, segment_interval):
     context = multiprocessing.get_context("spawn")
-    roles = {"mixed": ["mixed", "mixed"], "split": ["audio", "non-audio"],
-        "priority-borrow": ["audio", "priority-borrow"]}[mode]
+    roles = ROLES[mode]
     with test_db(), test_bucket():
         students = [str(uuid4()) for _ in range(count)]
         # Use the real API and ownership queries; only the in-process client's auth is synthetic.
@@ -366,8 +397,8 @@ def benchmark(fixtures, count, mode, inject_restart, delay, timeout, offsets):
                 with ThreadPoolExecutor(max_workers=1) as observer:
                     observation = observer.submit(observe_completions, stop, completed)
                     try:
-                        metrics = exercise(client, fixtures, lectures, workers, completed, context, roles[0],
-                            receiver if inject_restart else None, delay, timeout, offsets)
+                        metrics = exercise(client, fixtures, lectures, workers, completed, context, roles,
+                            receiver if inject_restart else None, delay, timeout, offsets, segment_interval)
                         metrics["borrowed_audio_jobs"] = borrowed.value
                         return metrics
                     finally:
@@ -385,9 +416,11 @@ def benchmark(fixtures, count, mode, inject_restart, delay, timeout, offsets):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--segments", type=Path, nargs=2, required=True, metavar=("FIRST", "TAIL"))
+    parser.add_argument("--segments", type=Path, nargs="+", required=True, metavar="AUDIO")
     parser.add_argument("--lectures", type=int, default=3)
-    parser.add_argument("--mode", choices=("mixed", "split", "priority-borrow"), required=True)
+    parser.add_argument("--mode", choices=ROLES, required=True)
+    parser.add_argument("--segment-interval", type=float, default=0, metavar="SECONDS",
+        help="pace upload waves from the first; delay the last wave until after recording ends")
     parser.add_argument("--paper-offsets", type=float, nargs="*", default=[], metavar="SECONDS",
         help="additional paper probes at these offsets after the initial saturation probe")
     parser.add_argument("--tail-delay", type=float, default=2)
@@ -399,19 +432,27 @@ def main() -> None:
     if (len(args.paper_offsets) > 8 or any(not 0 < offset <= min(60, args.timeout / 2) for offset in args.paper_offsets)
             or args.paper_offsets != sorted(set(args.paper_offsets))):
         parser.error("Provide up to eight unique, increasing paper offsets within 60s and half the timeout")
-    if any(not path.is_file() or path.suffix not in settings.ALLOWED_SUFFIXES for path in args.segments):
-        parser.error("Provide two existing speech fixtures with supported audio suffixes")
+    if not 2 <= len(args.segments) <= 12 or any(
+            not path.is_file() or path.suffix not in settings.ALLOWED_SUFFIXES for path in args.segments):
+        parser.error("Provide 2–12 existing speech fixtures with supported audio suffixes")
+    if not 0 <= args.segment_interval <= 120 or (
+            (len(args.segments) - 1) * args.segment_interval + args.tail_delay >= args.timeout):
+        parser.error("Use a 0–120s segment interval and leave time to drain after the final upload")
+    if (len(args.segments) > 2 and not args.segment_interval) or (args.restart and args.segment_interval):
+        parser.error("More than two segments require pacing; test restart only with unpaced uploads")
     fixture_hashes = []
     for path in args.segments:
         with path.open("rb") as source:
             fixture_hashes.append(hashlib.file_digest(source, "sha256").hexdigest())
-    report = {"mode": args.mode, "workers": WORKERS, "lectures": args.lectures, "fixture_sha256": fixture_hashes,
+    report = {"mode": args.mode, "workers": len(ROLES[args.mode]), "worker_roles": ROLES[args.mode],
+        "lectures": args.lectures, "fixture_sha256": fixture_hashes, "segment_interval_seconds": args.segment_interval,
         "tail_delay_seconds": args.tail_delay, "fault_injection": args.restart,
         "gemini_stub_seconds_per_call": GEMINI_SECONDS, "observation_poll_seconds": POLL_SECONDS,
-        "cpu_affinity_count": len(os.sched_getaffinity(0)), "paper_offsets_seconds": [0, *args.paper_offsets],
-        "paper_wait_target_seconds": PAPER_TARGET_SECONDS, "borrow_grace_seconds": BORROW_GRACE_SECONDS,
+        "cpu_affinity_count": len(os.sched_getaffinity(0)), "cpu_affinity": sorted(os.sched_getaffinity(0)),
+        "paper_offsets_seconds": [0, *args.paper_offsets], "paper_wait_target_seconds": PAPER_TARGET_SECONDS,
+        "borrow_grace_seconds": BORROW_GRACE_SECONDS,
         "metrics": benchmark(args.segments, args.lectures, args.mode, args.restart, args.tail_delay,
-            args.timeout, args.paper_offsets)}
+            args.timeout, args.paper_offsets, args.segment_interval)}
     print(json.dumps(report, indent=2))
 
 
