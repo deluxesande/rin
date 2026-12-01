@@ -101,6 +101,7 @@ Register one segment of the lecture and get the form to upload it straight to st
 1. Suffix must be `.aac .m4a .mp3 .ogg .opus .wav`, else `400 {"error": "Please upload an audio file"}`.
 2. `seq` must be `0`-`499`, else `400`.
 3. The transcript must exist and belong to the caller, else `404 {"error": "Transcript not found"}`.
+4. After finish, new segments must have `seq < expected_segments`, else `409`. Retries of existing segments still return the same job.
 
 **What it changes:** creates a job with status `uploading` and an upload key `uploads/<job_id><suffix>`. If this transcript already has a job for that `seq`, that job is returned instead; the database enforces one job per transcript and seq, so a client can safely retry.
 
@@ -306,12 +307,15 @@ Model-generated Markdown is untrusted: clients must sanitize rendered Markdown a
 
 ### `POST /transcripts/{transcript_id}/finish`
 
-Call after registering **all** lecture segments, with no request body. This records `finished_at` once. When all registered
-segments are done and their sequence is contiguous from zero, a text job is queued; otherwise the last audio completion
-queues it. Register all segments before finishing, even if some uploads are still pending. Do not add segments afterward.
-An empty lecture can also finish. Returns 200 with the same body as `GET /transcripts/{transcript_id}/notes`.
-Repeated calls preserve queued, processing and completed jobs; a failed text job is requeued with attempts reset to zero.
-A lecture waiting for audio has notes status `none`; inspect its audio jobs for failed/pending segments.
+New clients send `{"expected_segments": 3}` using the final number of locally recorded segments (`0`–`500`, integer).
+The server records `finished_at` and the count once; it continues accepting missing declared positions `0` through `count - 1`.
+Notes stay `none` until every declared position is processed. The final audio completion queues notes automatically.
+A count that excludes a registered segment or differs from the first declaration returns `409`; an invalid count returns `422`.
+An empty lecture uses count `0`. Returns `200` with the same body as `GET /transcripts/{transcript_id}/notes`.
+
+Legacy no-body callers must register all segments before finishing. On first finish, the server infers the count from the highest registered sequence, so it cannot detect an unregistered tail. Lectures finished before this contract have no declaration and only allow registration retries of existing jobs.
+Repeated finish calls preserve queued, processing and completed note jobs; a failed text job is requeued with attempts reset to zero.
+Keep the recording and its sequence in the local upload queue until the server confirms acceptance.
 
 ### `GET /transcripts/{transcript_id}/notes`
 

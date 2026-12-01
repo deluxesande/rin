@@ -5,10 +5,7 @@ from services.db.models import Chunk, Job, NoteChunk, Transcript
 
 
 def rebuild_transcript(db: Connection, transcript_id: str) -> None:
-    # Runs inside the transaction that finished a segment. Locking the transcript row first means two segments
-    # finishing at once take turns, and the second one sees the first one's chunks.
-    db.execute(select(Transcript.id).where(Transcript.id == transcript_id).with_for_update())
-
+    # The audio completion transaction already holds the lecture lock.
     # 1. Each segment starts where the ones before it end. Stop at the first missing or unfinished segment:
     #    everything after it has no known position yet.
     segments = db.execute(
