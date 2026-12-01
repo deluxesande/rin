@@ -131,7 +131,7 @@ internal fun RinActionSheet(title: String, subtitle: String?, actions: List<Shee
 
 /** Create a folder, or rename one: a name and a soft color. */
 @Composable
-internal fun RinFolderSheet(heading: String, confirm: String, initialName: String, initialTint: Int, onSubmit: (String, Int) -> Unit, onDismiss: () -> Unit) {
+internal fun RinFolderSheet(heading: String, confirm: String, initialName: String, initialTint: Int, onSubmit: (String, Int) -> Unit, onDismiss: () -> Unit, withColors: Boolean = true) {
     var name by remember { mutableStateOf(initialName) }
     var tint by remember { mutableIntStateOf(initialTint) }
     val colors = MaterialTheme.colorScheme
@@ -139,8 +139,8 @@ internal fun RinFolderSheet(heading: String, confirm: String, initialName: Strin
         Text(heading, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(16.dp))
         RinField("Name", name, { name = it.take(60) }, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (withColors) Spacer(Modifier.height(18.dp))
+        if (withColors) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             folderTints.forEachIndexed { i, color ->
                 val ring by animateColorAsState(if (i == tint) colors.onSurface else Color.Transparent, tween(160), label = "Swatch ring")
                 Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.RadioButton, onClickLabel = "Folder color ${i + 1}") { tint = i }

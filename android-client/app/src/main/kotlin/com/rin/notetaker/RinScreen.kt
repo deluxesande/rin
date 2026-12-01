@@ -57,6 +57,9 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -78,14 +81,25 @@ private val dark = darkColorScheme(
 private val pageShape = RoundedCornerShape(12.dp)
 private val previewWhitespace = Regex("\\s+")
 
+internal sealed interface RinMenu {
+    data class ForLecture(val lecture: Lecture) : RinMenu
+    data class ForFolder(val course: Course) : RinMenu
+    data class MoveLecture(val lecture: Lecture) : RinMenu
+    data class RenameLecture(val lecture: Lecture) : RinMenu
+    data class RenameFolder(val course: Course) : RinMenu
+    data object NewFolder : RinMenu
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RinScreen(app: MainActivity) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
+      Box(Modifier.fillMaxSize()) {
         val selected = app.libraryLectures.firstOrNull { it.id == app.selected && app.visible(it) }
         val recording = app.recordingSince
         var listView by rememberSaveable { mutableStateOf(false) }
         var tab by rememberSaveable { mutableIntStateOf(0) }
+        var menu by remember { mutableStateOf<RinMenu?>(null) }
         val back: () -> Unit = {
             app.message = ""
             when {
@@ -106,7 +120,12 @@ internal fun RinScreen(app: MainActivity) {
                     app.settingsOpen -> "Account"
                     selected != null -> "Lecture"
                     else -> app.currentCourse?.name.orEmpty()
-                }, if (subpage && recording == null) back else null)
+                }, if (subpage && recording == null) back else null) {
+                    if (recording == null && !app.settingsOpen) {
+                        val target = if (selected != null) RinMenu.ForLecture(selected) else app.currentCourse?.let { RinMenu.ForFolder(it) }
+                        if (target != null) RinIconButton("more", "More actions", { menu = target })
+                    }
+                }
             },
             bottomBar = {
                 if (selected == null) RinNavBar(if (app.settingsOpen) NAV_ACCOUNT else tab, recording, app.busy.isNotEmpty() || app.isPreviewCourse,
@@ -124,26 +143,51 @@ internal fun RinScreen(app: MainActivity) {
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
                 else Modifier)) {
                 if (app.busy.isNotBlank()) RinProgress()
-                if (app.message.isNotBlank()) {
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                        Text(app.message, Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
                 Box(Modifier.fillMaxSize()) {
                     when {
                         app.settingsOpen -> AccountView(app)
                         selected != null -> key(selected.id) { LectureView(app, selected) }
-                        else -> key(app.currentCourse?.id, tab) { LibraryView(app, tab, listView) { listView = it } }
+                        else -> key(app.currentCourse?.id, tab) { LibraryView(app, tab, listView, { menu = it }) { listView = it } }
                     }
                 }
             }
         }
+        RinMenus(app, menu) { menu = it }
+        RinToastHost(app.toast, app::dismissToast, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
+      }
     }
 }
 
 @Composable
-private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onListViewChange: (Boolean) -> Unit) {
+private fun RinMenus(app: MainActivity, menu: RinMenu?, setMenu: (RinMenu?) -> Unit) {
+    val done = { setMenu(null); app.showToast(ToastKind.Success) }
+    when (menu) {
+        is RinMenu.ForLecture -> RinActionSheet(title(menu.lecture, app.content[menu.lecture.id]), date(menu.lecture), listOf(
+            SheetAction("move", "Move to folder") { next -> next { setMenu(RinMenu.MoveLecture(menu.lecture)) } },
+            SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameLecture(menu.lecture)) } },
+            SheetAction("share", "Share") { next -> next { done() } },
+            SheetAction("trash", "Delete", destructive = true) { next -> next { setMenu(null); app.deleteLecture(menu.lecture) } },
+        )) { setMenu(null) }
+        is RinMenu.ForFolder -> RinActionSheet(menu.course.name, lectureCount(app.libraryLectures.count { it.unit == menu.course.id }), listOf(
+            SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameFolder(menu.course)) } },
+            SheetAction("folderAdd", "New folder") { next -> next { setMenu(RinMenu.NewFolder) } },
+            SheetAction("share", "Share") { next -> next { done() } },
+            SheetAction("trash", "Delete folder", destructive = true) { next ->
+                next { setMenu(null); if (app.isLocalFolder(menu.course)) app.deleteFolder(menu.course) else app.showToast(ToastKind.Success) }
+            },
+        )) { setMenu(null) }
+        is RinMenu.MoveLecture -> RinMoveSheet(app.libraryCourses, { done() }) { setMenu(null) }
+        is RinMenu.RenameLecture -> RinFolderSheet("Rename", "Save", title(menu.lecture, app.content[menu.lecture.id]), 0,
+            { _, _ -> done() }, { setMenu(null) }, withColors = false)
+        is RinMenu.RenameFolder -> RinFolderSheet("Rename folder", "Save", menu.course.name, app.folderTint(menu.course) ?: 0,
+            { name, tint -> setMenu(null); if (app.isLocalFolder(menu.course)) app.renameFolder(menu.course, name, tint) else app.showToast(ToastKind.Success) }, { setMenu(null) })
+        RinMenu.NewFolder -> RinFolderSheet("New folder", "Create", "", 0, { name, tint -> setMenu(null); app.createFolder(name, tint) }, { setMenu(null) })
+        null -> Unit
+    }
+}
+
+@Composable
+private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMenu: (RinMenu) -> Unit, onListViewChange: (Boolean) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val courses = app.libraryCourses
     val courseNames = courses.associate { it.id to it.name }
@@ -173,15 +217,18 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onLi
                 section == NAV_COURSES -> "Search courses"; else -> "Search library" }, Modifier.weight(1f))
             RinViewToggle(listView, onListViewChange)
         }
+        if (showCourses) Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (section == NAV_HOME) "Courses" else "Folders", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            RinIconButton("folderAdd", "New folder", { onMenu(RinMenu.NewFolder) }, size = 40.dp)
+        }
         if (visibleCourses.isNotEmpty()) {
-            if (section == NAV_HOME) Section("Courses") else Spacer(Modifier.height(16.dp))
             if (listView) visibleCourses.forEach { course ->
-                RinListRow("folder", course.name, lectureCount(byCourse[course.id].orEmpty().size)) { app.currentCourse = course }
+                RinListRow("folder", course.name, lectureCount(byCourse[course.id].orEmpty().size), { onMenu(RinMenu.ForFolder(course)) }) { app.currentCourse = course }
             } else visibleCourses.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { course ->
                         val courseItems = byCourse[course.id].orEmpty()
-                        CourseFolder(course, courseItems, app.content, Modifier.weight(1f)) { app.currentCourse = course }
+                        CourseFolder(course, courseItems, app.content, Modifier.weight(1f), app.folderTint(course), { onMenu(RinMenu.ForFolder(course)) }) { app.currentCourse = course }
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -211,13 +258,20 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onLi
         val shown = if (showLectures) filtered else emptyList()
         if (listView) shown.forEach { lecture ->
             val content = app.content[lecture.id]
-            RinListRow("notes", title(lecture, content), "${status(lecture, content)} · ${date(lecture)}") { app.openLecture(lecture) }
+            RinListRow("notes", title(lecture, content), "${status(lecture, content)} · ${date(lecture)}", { onMenu(RinMenu.ForLecture(lecture)) }) { app.openLecture(lecture) }
         } else shown.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { lecture ->
                     val content = app.content[lecture.id]
-                    Column(Modifier.weight(1f).clip(pageShape).clickable(role = Role.Button) { app.openLecture(lecture) }) {
-                        PaperPreview(title(lecture, content), content?.notes.orEmpty(), status(lecture, content), Modifier.fillMaxWidth())
+                    Column(Modifier.weight(1f).clip(pageShape).combinedClickable(role = Role.Button, onClick = { app.openLecture(lecture) },
+                        onLongClick = { onMenu(RinMenu.ForLecture(lecture)) })) {
+                        Box {
+                            PaperPreview(title(lecture, content), content?.notes.orEmpty(), status(lecture, content), Modifier.fillMaxWidth(), menuInset = true)
+                            Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(36.dp).clip(CircleShape)
+                                .clickable(role = Role.Button, onClickLabel = "More actions") { onMenu(RinMenu.ForLecture(lecture)) }, contentAlignment = Alignment.Center) {
+                                Glyph("more", "More actions", tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp)
+                            }
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(date(lecture), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -239,9 +293,12 @@ private fun Section(label: String) {
 }
 
 @Composable
-private fun CourseFolder(course: Course, lectures: List<Lecture>, contents: Map<String, LectureContent>, modifier: Modifier, open: () -> Unit) {
+private fun CourseFolder(course: Course, lectures: List<Lecture>, contents: Map<String, LectureContent>, modifier: Modifier, tint: Int?, onMore: () -> Unit, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier.clip(pageShape).clickable(role = Role.Button, onClick = open)) {
+    val dark = isSystemInDarkTheme()
+    val back = tint?.let { lerp(folderTints[it.coerceIn(0, folderTints.lastIndex)], colors.surface, if (dark) .72f else 0f) } ?: colors.surfaceContainerHigh
+    val front = tint?.let { lerp(folderTints[it.coerceIn(0, folderTints.lastIndex)], colors.surface, if (dark) .82f else .55f) } ?: colors.surfaceContainer
+    Column(modifier.clip(pageShape).combinedClickable(role = Role.Button, onClick = open, onLongClick = onMore)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 104.dp).clipToBounds().clearAndSetSemantics { }) {
             Canvas(Modifier.matchParentSize()) {
                 val w = size.width
@@ -253,35 +310,40 @@ private fun CourseFolder(course: Course, lectures: List<Lecture>, contents: Map<
                     lineTo(w * .92f, h * .15f); quadraticTo(w, h * .15f, w, h * .28f)
                     lineTo(w, h); close()
                 }
-                drawPath(outline, colors.surfaceContainerHigh)
+                drawPath(outline, back)
             }
             val latest = lectures.firstOrNull()
             if (latest != null) {
                 Box(Modifier.padding(horizontal = 14.dp).offset(y = 17.dp).fillMaxWidth().height(78.dp).rotate(-5f)
-                    .background(colors.surfaceContainer, pageShape).border(1.dp, colors.outlineVariant, pageShape))
+                    .background(front, pageShape).border(1.dp, colors.outlineVariant, pageShape))
                 val result = contents[latest.id]
                 PaperPreview(title(latest, result), result?.notes.orEmpty(), status(latest, result),
                     Modifier.padding(start = 12.dp, top = 24.dp, end = 12.dp).fillMaxWidth(), compact = true)
             }
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(12.dp)
-                .background(colors.surfaceContainer, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)))
+                .background(front, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)))
         }
-        Column(Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-            Text(course.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(lectureCount(lectures.size), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().background(front).padding(start = 12.dp, end = 2.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(course.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(lectureCount(lectures.size), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "More actions", onClick = onMore), contentAlignment = Alignment.Center) {
+                Glyph("more", "More actions", tint = colors.onSurfaceVariant, size = 20.dp)
+            }
         }
     }
 }
 
 @Composable
-private fun PaperPreview(title: String, excerpt: String, caption: String, modifier: Modifier, compact: Boolean = false) {
+private fun PaperPreview(title: String, excerpt: String, caption: String, modifier: Modifier, compact: Boolean = false, menuInset: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val summary = excerpt.trim().removePrefix("# ").replace(previewWhitespace, " ")
     Column(modifier.heightIn(min = if (compact) 80.dp else 136.dp)
         .background(colors.surface, pageShape).border(1.dp, colors.outlineVariant, pageShape)
         .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = if (compact) 20.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+        Text(title, Modifier.padding(end = if (menuInset) 28.dp else 0.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
             maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
         Text(summary.ifBlank { caption }, style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant, maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis)
@@ -374,10 +436,13 @@ private fun RecordControl(active: Boolean, disabled: Boolean, onStart: () -> Uni
     val fill by animateColorAsState(if (active) Color.Transparent else colors.onSurface, spec, label = "Mic fill")
     val ink by animateColorAsState(if (active && !dark) Color.White else colors.surface, spec, label = "Mic icon")
     val enabled = active || !disabled
+    val haptic = LocalHapticFeedback.current
+    val begin = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onStart() }
+    val finish = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onStop() }
     Box(Modifier.size(56.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }.clip(CircleShape).background(fill)
-        .combinedClickable(enabled = enabled, role = Role.Button, onClick = if (active) onStop else onStart,
+        .combinedClickable(enabled = enabled, role = Role.Button, onClick = if (active) finish else begin,
             onClickLabel = if (active) "Stop and save" else "Record lecture",
-            onLongClickLabel = if (active) null else "Start recording", onLongClick = if (active) null else onStart)
+            onLongClickLabel = if (active) null else "Start recording", onLongClick = if (active) null else begin)
         .semantics {
             contentDescription = if (active) "Stop and save recording" else "Record lecture"
             if (active) { stateDescription = "Recording"; liveRegion = LiveRegionMode.Polite }
@@ -425,30 +490,22 @@ private fun LectureStatus(
     idle: Boolean,
 ) {
     val uploading = app.busy == "Uploading"
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(if (uploading) "Uploading" else status(lecture, result), style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        Text(when {
-            uploading -> "Keep Rin open until the upload completes. The audio is saved on this device."
-            result?.status == "failed" -> "The audio is still saved on this device."
-            result?.status == "done" -> "Rin did not return notes or transcript text. The audio is still saved on this device."
-            lecture.submitted -> "Rin has received the audio. Check back for the transcript and lecture notes."
-            else -> "The audio stays on this phone until you send it to Rin."
-        }, style = MaterialTheme.typography.bodyMedium)
+    val failed = result?.status == "failed"
+    val stage = when { result?.status == "done" -> 3; lecture.submitted -> 2; uploading -> 1; else -> 0 }
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        RinStatusTrack(stage, working = uploading || (lecture.submitted && !failed && result?.status != "done"), failed = failed)
         if (lecture.submitted) {
-            RinButton(if (app.busy == "Checking for notes") "Checking…" else "Check for notes", { app.refresh(lecture) },
-                Modifier.padding(top = 6.dp), RinButtonKind.Soft, idle)
+            RinButton(if (app.busy == "Checking for notes") "Checking…" else "Check for notes", { app.refresh(lecture) }, kind = RinButtonKind.Soft, enabled = idle)
         } else if (app.account == null) {
-            RinButton("Sign in to send", { app.settingsOpen = true }, Modifier.padding(top = 6.dp), RinButtonKind.Soft)
+            RinButton("Sign in to send", { app.settingsOpen = true }, kind = RinButtonKind.Soft)
         } else if (!uploading) {
             if (lecture.unit.isBlank()) {
                 Text("Choose a course", style = MaterialTheme.typography.labelLarge)
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     courses.forEach { item -> RinChoiceRow(item.name, item.id == course, idle) { onCourseSelected(item.id) } }
                 }
-                if (courses.isEmpty()) Text("There are no courses on this server yet. Add a course before sending.")
             }
-            RinButton("Send to Rin", { app.sendRecording(lecture, course) }, Modifier.padding(top = 6.dp), enabled = idle && course.isNotBlank())
+            RinButton("Send to Rin", { app.sendRecording(lecture, course) }, enabled = idle && course.isNotBlank())
         }
     }
 }

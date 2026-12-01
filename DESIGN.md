@@ -54,6 +54,10 @@ Paper and search use 12 dp corners. Give the folder back a tab silhouette and th
 - **Lecture preview:** title, real notes excerpt if available, state, and date. The open lecture keeps upload or processing controls visible until there is finished text to read.
 - **Recorder:** tap or hold the centered mic to start; tap the same mic again to stop and save. The icon keeps the same shape, size and weight in both states; only the disc behind it becomes the orb. The library remains undimmed behind the localized bottom light. No visible recording text, timer, or extra buttons. Screen readers announce recording state and the stop/save action; Android Back also stops and saves. Reduced motion keeps the light static.
 
+- **Actions:** every note and folder has a "…" button and responds to long-press with an action sheet that rises on a critically damped spring: Move to folder, Rename, Share, Delete (notes); Rename, New folder, Share, Delete folder (folders). A sheet hands over to the next after its exit, never overlapping. Deleting is recoverable: the local copy is held aside with an Undo toast. The backend has no delete or move yet, so only local folders and local delete are real; the rest are interface only.
+- **Feedback without words:** success is a check that pops in and fades, with no text. Words appear only for errors and for Undo. Toasts sit at the top, clear of the nav bar and orb. Starting and stopping a recording, and opening a sheet, give a light haptic tick.
+- **Status:** a lecture's progress is a line that fills (Saved, Sent, Processing, Ready), with the current step pulsing while work is in flight, instead of explanatory paragraphs.
+
 ## Do's and Don'ts
 
 - Distinguish **Saved on device**, **Uploading**, **Processing**, and **Notes ready**. Do not style a transfer acknowledgment as a finished document.

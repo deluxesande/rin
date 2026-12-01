@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -95,7 +96,7 @@ internal fun Glyph(
 
 /** Screen header: a quiet wordmark or title, with a soft round back control when the screen is a subpage. */
 @Composable
-internal fun RinHeader(title: String, onBack: (() -> Unit)?) {
+internal fun RinHeader(title: String, onBack: (() -> Unit)?, actions: @Composable () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
@@ -105,8 +106,9 @@ internal fun RinHeader(title: String, onBack: (() -> Unit)?) {
             }
             Spacer(Modifier.width(12.dp))
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        actions()
     }
 }
 
@@ -223,9 +225,9 @@ internal fun RinChoiceRow(label: String, selected: Boolean, enabled: Boolean, on
 
 /** A library row: a paper-colored tile for the icon, then title and detail. */
 @Composable
-internal fun RinListRow(icon: String, title: String, detail: String, onOpen: () -> Unit) {
+internal fun RinListRow(icon: String, title: String, detail: String, onMore: (() -> Unit)? = null, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onOpen).padding(vertical = 8.dp, horizontal = 4.dp),
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).combinedClickable(role = Role.Button, onClick = onOpen, onLongClick = onMore).padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer), contentAlignment = Alignment.Center) {
             Glyph(icon, tint = colors.onSurface, size = 22.dp)
@@ -236,6 +238,8 @@ internal fun RinListRow(icon: String, title: String, detail: String, onOpen: () 
             Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
+        if (onMore != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "More actions", onClick = onMore),
+            contentAlignment = Alignment.Center) { Glyph("more", "More actions", tint = colors.onSurfaceVariant, size = 22.dp) }
     }
 }
 

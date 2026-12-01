@@ -184,6 +184,19 @@ class MainActivity : ComponentActivity() {
         showToast(ToastKind.Success)
     }
 
+    internal fun renameFolder(course: Course, name: String, tint: Int) {
+        val at = localFolders.indexOfFirst { it.id == course.id }
+        if (at >= 0) { localFolders[at] = course.copy(name = name); folderTintIndex[course.id] = tint; saveFolders() }
+        if (currentCourse?.id == course.id) currentCourse = localFolders.getOrNull(at) ?: currentCourse
+        showToast(ToastKind.Success)
+    }
+
+    internal fun deleteFolder(course: Course) {
+        if (localFolders.removeAll { it.id == course.id }) { folderTintIndex.remove(course.id); saveFolders() }
+        if (currentCourse?.id == course.id) currentCourse = null
+        showToast(ToastKind.Success)
+    }
+
     /** Local only for now: the backend has no delete endpoint. The copy on this phone is recoverable for a few seconds. */
     internal fun deleteLecture(lecture: Lecture) {
         if (isPreviewLecture(lecture)) { showToast(ToastKind.Success); return }
