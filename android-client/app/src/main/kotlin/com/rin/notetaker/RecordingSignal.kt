@@ -25,6 +25,8 @@ import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.sin
 
+private const val HEARD_LEVEL = 0.25f // about -42 dB on the meter below
+
 private class OrbPalette(val highlight: Color, val light: Color, val body: Color, val edge: Color, val halo: Int)
 
 private val warmPalette = OrbPalette(Color(0xFFFFF1CF), Color(0xFFFFD68C), Color(0xFFF2B35A), Color(0xFFC77B1E), 0xFFF2B35A.toInt())
@@ -37,16 +39,24 @@ private val pearlPalette = OrbPalette(Color.White, Color(0xFFF9F6EF), Color(0xFF
 @Composable
 internal fun RecordingSignal(start: Long, readAmplitude: () -> Int, presence: Float, dark: Boolean, modifier: Modifier) {
     var level by remember(start) { mutableFloatStateOf(0f) }
+    var heard by remember(start) { mutableStateOf(false) }
     LaunchedEffect(start) {
         var envelope = 0f
+        var lastHeard = 0L
         while (true) {
             val peak = readAmplitude().coerceIn(1, 32767)
             val signal = ((20f * log10(peak / 32767f) + 54f) / 48f).coerceIn(0f, 1f)
             envelope += (signal - envelope) * if (signal > envelope) .8f else .12f
             level = envelope
+            // Room hiss sits below the gate. Motion holds a moment after speech so short pauses don't flicker.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (signal > HEARD_LEVEL) lastHeard = now
+            heard = now - lastHeard < 700
             delay(33)
         }
     }
+    // Everything that moves is scaled by this: silence is a still orb, speech wakes it, a pause lets it settle.
+    val alive by animateFloatAsState(if (heard) 1f else 0f, if (heard) spring(dampingRatio = 1f, stiffness = 300f) else tween(600), label = "Awake")
     val voice by animateFloatAsState(level, spring(dampingRatio = 1f, stiffness = 500f), label = "Speech energy")
     val phase by rememberInfiniteTransition(label = "Orb drift").animateFloat(
         initialValue = 0f, targetValue = (2 * PI).toFloat(),
@@ -68,18 +78,18 @@ internal fun RecordingSignal(start: Long, readAmplitude: () -> Int, presence: Fl
     }
     Canvas(modifier) {
         val center = Offset(size.width / 2, size.height / 2)
-        val radius = (28f + 14f * presence + 8f * voice + 4f * breath * presence).dp.toPx()
-        drawHalo(haloPaint, center, radius * (2.9f + .5f * breath + 1.0f * voice), presence * (.5f + .12f * breath + .4f * voice))
+        val radius = (28f + 14f * presence + 8f * voice + 4f * breath * presence * alive).dp.toPx()
+        drawHalo(haloPaint, center, radius * (2.9f + .5f * breath * alive + 1.0f * voice), presence * (.5f + .12f * breath * alive + .4f * voice))
         // Two soft ripples, half a cycle apart, widen and fade away from the orb; speech makes them brighter.
         for (k in 0..1) {
             val t = (ripple + k * .5f) % 1f
             val fade = (1f - t) * (1f - t)
-            drawCircle(Color(palette.halo).copy(alpha = (fade * (.26f + .36f * voice) * presence).coerceIn(0f, 1f)), radius = radius * (1.06f + 1.45f * t),
+            drawCircle(Color(palette.halo).copy(alpha = (fade * (.26f + .36f * voice) * presence * alive).coerceIn(0f, 1f)), radius = radius * (1.06f + 1.45f * t),
                 center = center, style = androidx.compose.ui.graphics.drawscope.Stroke((1f + 2.5f * (1f - t)).dp.toPx()))
         }
         // The body swells and softens with the breath, like something alive and warm under the surface.
-        scale(1f + .05f * breath * presence + .06f * voice, 1f - .04f * breath * presence - .03f * voice, pivot = center) {
-            drawOrb(palette, center, radius, phase, voice, presence)
+        scale(1f + .05f * breath * presence * alive + .06f * voice, 1f - .04f * breath * presence * alive - .03f * voice, pivot = center) {
+            drawOrb(palette, center, radius, phase, voice, presence, alive)
         }
     }
 }
@@ -96,9 +106,9 @@ private fun DrawScope.drawHalo(paint: Paint, center: Offset, radius: Float, alph
     }
 }
 
-private fun DrawScope.drawOrb(p: OrbPalette, c: Offset, r: Float, phase: Float, voice: Float, presence: Float) {
+private fun DrawScope.drawOrb(p: OrbPalette, c: Offset, r: Float, phase: Float, voice: Float, presence: Float, alive: Float) {
     // Low-frequency harmonics deform the edge; voice raises their amplitude. Integer frequencies loop seamlessly.
-    val wobble = 0.045f + 0.08f * voice
+    val wobble = 0.045f * alive + 0.08f * voice
     val body = Path().apply {
         val steps = 120
         for (i in 0..steps) {
@@ -111,7 +121,7 @@ private fun DrawScope.drawOrb(p: OrbPalette, c: Offset, r: Float, phase: Float, 
         }
         close()
     }
-    val lit = Offset(c.x + (-.30f + .06f * sin(phase)) * r, c.y + (-.34f + .05f * cos(phase)) * r)
+    val lit = Offset(c.x + (-.30f + .06f * alive * sin(phase)) * r, c.y + (-.34f + .05f * alive * cos(phase)) * r)
     clipPath(body) {
         drawRect(Brush.radialGradient(0f to p.highlight, .30f to p.light, .68f to p.body, 1f to p.edge, center = lit, radius = 1.55f * r),
             alpha = presence)

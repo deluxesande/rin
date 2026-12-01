@@ -42,7 +42,7 @@ Use 20 dp library gutters and two phone columns with a 12 dp gap in Grid view. L
 
 A darker folder back, a slightly rotated sheet, the paper preview, and a lighter front create depth through overlap. Use a thin outline on paper rather than drop shadows.
 
-While recording, the mic becomes a shaded sphere: a bright upper-left, a deeper rim, a small specular highlight and warm bounce light from below, inside a separate soft halo. It has no border, ring or hard outline. The sphere grows out of the button with a critically damped spring; speech drives its size, edge ripple and halo with a fast attack and slow release. In dark mode it is pearl rather than amber. The halo stays within the bottom third of the screen.
+While recording, the mic becomes a shaded sphere: a bright upper-left, a deeper rim, a small specular highlight and warm bounce light from below, inside a separate soft halo. It has no border, ring or hard outline. The sphere grows out of the button with a critically damped spring; all its motion (breathing, flowing edge, ripples) is gated on detected audio: in silence it is a still sphere, speech wakes it with a fast attack, and it settles about 0.7 s after speech stops. In dark mode it is pearl rather than amber. The halo stays within the bottom third of the screen.
 
 ## Shapes
 
