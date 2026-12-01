@@ -31,9 +31,12 @@ def transcribe(chunk: AudioSegment) -> str:
     # The chunk is already 16 kHz mono PCM, so its raw bytes go straight in; one recognizer per chunk
     recognizer = KaldiRecognizer(model(), SAMPLE_RATE)
     raw = cast(bytes, chunk.set_sample_width(2).raw_data)  # Vosk reads 16-bit samples only; a no-op for pipeline chunks
+    texts: list[str] = []
     for start in range(0, len(raw), FEED_BYTES):
-        recognizer.AcceptWaveform(raw[start : start + FEED_BYTES])
-    return json.loads(cast(str, recognizer.FinalResult()))["text"]  # vosk has no type hints
+        if recognizer.AcceptWaveform(raw[start : start + FEED_BYTES]):
+            texts.append(json.loads(cast(str, recognizer.Result()))["text"])
+    texts.append(json.loads(cast(str, recognizer.FinalResult()))["text"])
+    return " ".join(text for text in texts if text)
 
 
 def transcribe_all(chunks: list[AudioSegment]) -> list[str | None]:
