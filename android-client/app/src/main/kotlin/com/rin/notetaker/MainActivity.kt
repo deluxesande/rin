@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 private const val LOCAL_FOLDER = "local:"
+internal const val INBOX = "INBOX"
 private val quietSuccesses = setOf("Saved on this device.", "Upload accepted. Rin is processing the lecture.",
     "Signed out. Recordings stay on this device.")
 private const val DEV_STUDENT = "00000000-0000-4000-8000-00000000a0d1"
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
     internal var micPickerOpen by mutableStateOf(false)
         private set
     private var startAfterPick = false
+    private var recordingFolder = ""
     // Debug-only tester aid, off unless switched on in Account: a pill with the live mic name and level while recording.
     internal var showMicReadout by mutableStateOf(false)
         private set
@@ -167,6 +169,7 @@ class MainActivity : ComponentActivity() {
         message = ""
         runCatching {
             val device = micChoices().firstOrNull { it.key == micKey }?.info
+            recordingFolder = currentCourse?.takeIf(::isLocalFolder)?.id.orEmpty()
             recorder.start(currentCourse?.takeUnless(::isLocalFolder)?.id.orEmpty(), owner(), device) { error ->
                 stopRecording(send = !error)
                 if (error) message = "The microphone was interrupted. Check whether the recording was saved."
@@ -195,13 +198,19 @@ class MainActivity : ComponentActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val saved = runCatching { recorder.stop() }
         lectures = store.list()
-        val lecture = saved.getOrNull()
+        var lecture = saved.getOrNull()
         if (lecture == null) {
             message = "The recording could not be finalized. Try recording again."
             return
         }
         message = "Saved on this device."
-        if (send && lecture.unit.isNotBlank() && api != null) sendRecording(lecture, lecture.unit)
+        // Started inside a folder: it is filed there. Otherwise it goes to the Inbox, to be sorted whenever the student likes.
+        if (recordingFolder.isNotBlank()) {
+            lecture = lecture.copy(folder = recordingFolder).also(store::save)
+            lectures = store.list()
+        }
+        // Processing never waits on a choice: send straight away, to the folder's course or to the Inbox.
+        if (send && api != null) sendRecording(lecture, lecture.unit.ifBlank { INBOX })
     }
 
     fun signIn(apiAddress: String, authAddress: String, email: String, password: String) = task("Signing in") {
@@ -276,6 +285,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Files a note under a folder. An unsent note in a real course also sets where it will be sent. */
+    internal fun moveLecture(lecture: Lecture, course: Course) {
+        if (isPreviewLecture(lecture)) { showToast(ToastKind.Success); return }
+        val real = !isLocalFolder(course) && course != previewCourse
+        val updated = lecture.copy(folder = if (isLocalFolder(course)) course.id else "",
+            unit = if (real && !lecture.submitted) course.id else lecture.unit)
+        store.save(updated)
+        lectures = store.list()
+        showToast(ToastKind.Success)
+    }
+
+    /** Polls until the lecture is processed, so notes appear on their own. A check mark marks it done. */
+    private fun watch(lecture: Lecture) {
+        val client = api ?: return
+        jobs.launch {
+            repeat(60) {
+                delay(4000)
+                val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: return@repeat
+                content = content + (lecture.id to result)
+                if (result.status == "done" || result.status == "failed") {
+                    showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
+                    return@launch
+                }
+            }
+        }
+    }
+
     fun signOut() {
         if (busy.isNotBlank()) return
         api = null
@@ -302,6 +338,7 @@ class MainActivity : ComponentActivity() {
         var updated = lecture.copy(owner = owner, unit = course)
         withContext(Dispatchers.IO) {
             store.save(updated)
+            if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
             if (updated.remoteId.isBlank()) {
                 updated = updated.copy(remoteId = client.createLecture(course))
                 store.save(updated)
@@ -310,7 +347,9 @@ class MainActivity : ComponentActivity() {
             updated = updated.copy(submitted = true)
             store.save(updated)
         }
+        if (course == INBOX) account = account?.let { user -> if (user.courses.any { it.id == INBOX }) user else user.copy(courses = user.courses + Course(INBOX, "Inbox")) }
         message = "Upload accepted. Rin is processing the lecture."
+        watch(updated)
     }
 
     internal fun refresh(lecture: Lecture) = task("Checking for notes") {

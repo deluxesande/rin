@@ -51,3 +51,7 @@ This first slice captures one foreground recording of up to 25 minutes. Leaving 
 ## Icons
 
 Interface icons are from [Reicon](https://reicon.dev) (Dev Chauhan, MIT License), converted to vector data in `RinIcons.kt`.
+
+## Where recordings go
+
+Stopping a recording uploads and processes it straight away, with no prompt. A recording made inside a folder is filed there; any other goes to an **Inbox** course that the app creates on first use. Move it to a folder whenever you like from its "..." menu (this changes where it is shown on the phone; the server keeps it under the course it was sent to). Short recordings (under 25 words) return the spoken words as the notes rather than generated text.

@@ -41,6 +41,22 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         return Account(profile.getString("id"), profile.getString("name"), courses)
     }
 
+    /** Creates a course if it does not exist yet. A 409 means it is already there, which is fine. */
+    fun ensureUnit(id: String, name: String) {
+        val connection = connect("$api/units")
+        try {
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Authorization", authorization())
+            connection.outputStream.use { it.write(JSONObject().put("id", id).put("name", name).toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            if (status !in 200..299 && status != 409) error("Could not prepare your Inbox (HTTP $status).")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun createLecture(unit: String): String = post("/transcripts", "Create lecture", JSONObject().put("unit_id", unit)).getString("id")
 
     fun sendLecture(id: String, audio: File) {

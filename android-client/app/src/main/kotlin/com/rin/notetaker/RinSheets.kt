@@ -156,16 +156,17 @@ internal fun RinFolderSheet(heading: String, confirm: String, initialName: Strin
 
 /** Pick a folder to file a note into. */
 @Composable
-internal fun RinMoveSheet(folders: List<Course>, onPick: (Course) -> Unit, onDismiss: () -> Unit) {
+internal fun RinMoveSheet(folders: List<Course>, onPick: (Course) -> Unit, onDismiss: () -> Unit, heading: String = "Move to folder", confirm: String = "Move", skip: String? = null) {
     var picked by remember { mutableStateOf<String?>(null) }
     RinSheet(onDismiss) { closeThen ->
-        Text("Move to folder", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(heading, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(14.dp))
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             folders.forEach { folder -> RinChoiceRow(folder.name, picked == folder.id, true) { picked = folder.id } }
         }
         Spacer(Modifier.height(18.dp))
-        RinButton("Move", { closeThen { folders.firstOrNull { it.id == picked }?.let(onPick) ?: onDismiss() } }, Modifier.fillMaxWidth(), enabled = picked != null)
+        RinButton(confirm, { closeThen { folders.firstOrNull { it.id == picked }?.let(onPick) ?: onDismiss() } }, Modifier.fillMaxWidth(), enabled = picked != null)
+        if (skip != null) RinButton(skip, { closeThen(onDismiss) }, Modifier.fillMaxWidth(), kind = RinButtonKind.Text)
     }
 }
 

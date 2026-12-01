@@ -268,3 +268,28 @@ internal fun RinSwitch(checked: Boolean, onChange: (Boolean) -> Unit, label: Str
         Box(Modifier.offset(x = travel).size(24.dp).background(if (checked) colors.surface else colors.onSurfaceVariant, CircleShape))
     }
 }
+
+/** A centred empty state: an icon tile that floats gently, a title, and at most one short line. */
+@Composable
+internal fun RinEmptyState(icon: String, title: String, body: String? = null, action: @Composable () -> Unit = {}) {
+    val colors = MaterialTheme.colorScheme
+    val float by rememberInfiniteTransition(label = "Empty float").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(2800, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Empty float value")
+    Column(Modifier.fillMaxWidth().heightIn(min = 340.dp).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        Box(Modifier.graphicsLayer { translationY = -6.dp.toPx() * float }.size(96.dp).clip(RoundedCornerShape(30.dp)).background(colors.surfaceContainer),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(64.dp).clip(CircleShape).background(colors.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                Glyph(icon, tint = colors.onSurface, size = 30.dp)
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (body != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(body, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        Spacer(Modifier.height(18.dp))
+        action()
+    }
+}

@@ -15,6 +15,7 @@ internal data class Lecture(
     val owner: String = "",
     val remoteId: String = "",
     val submitted: Boolean = false,
+    val folder: String = "",  // local folder id; blank means it files under its course, if any
 )
 
 internal class LectureStore(context: Context) {
@@ -34,7 +35,7 @@ internal class LectureStore(context: Context) {
         val stream = file.startWrite()
         try {
             val data = JSONObject().put("created", lecture.createdAt).put("unit", lecture.unit)
-                .put("owner", lecture.owner).put("remote", lecture.remoteId).put("submitted", lecture.submitted)
+                .put("owner", lecture.owner).put("remote", lecture.remoteId).put("submitted", lecture.submitted).put("folder", lecture.folder)
             stream.write(data.toString().toByteArray(Charsets.UTF_8))
             file.finishWrite(stream)
         } catch (error: Exception) {
@@ -49,7 +50,7 @@ internal class LectureStore(context: Context) {
         // Without a valid ownership record, keep the audio but never offer it for upload.
         if (data == null || !data.has("owner")) return@mapNotNull null
         Lecture(id, data.optLong("created", file.lastModified()), data.optString("unit"),
-            data.getString("owner"), data.optString("remote"), data.optBoolean("submitted"))
+            data.getString("owner"), data.optString("remote"), data.optBoolean("submitted"), data.optString("folder"))
     }.sortedByDescending { it.createdAt }
 }
 

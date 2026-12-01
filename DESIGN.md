@@ -58,6 +58,9 @@ Paper and search use 12 dp corners. Give the folder back a tab silhouette and th
 - **Feedback without words:** success is a check that pops in and fades, with no text. Words appear only for errors and for Undo. Toasts sit at the top, clear of the nav bar and orb. Starting and stopping a recording, and opening a sheet, give a light haptic tick.
 - **Status:** a lecture's progress is a line that fills (Saved, Sent, Processing, Ready), with the current step pulsing while work is in flight, instead of explanatory paragraphs.
 
+- **Empty states:** a centred icon tile that floats gently, a title, at most one short line, and one action. Search with no results uses the search icon; an empty library uses the mic; no folders uses the folder.
+- **Recording pipeline:** stopping a recording never asks a question. A recording made inside a folder is filed there; otherwise it goes to an automatic Inbox. Either way it uploads and starts processing immediately, and finished notes appear on their own with a wordless check. Sorting into a folder is optional and can happen later.
+
 ## Do's and Don'ts
 
 - Distinguish **Saved on device**, **Uploading**, **Processing**, and **Notes ready**. Do not style a transfer acknowledgment as a finished document.

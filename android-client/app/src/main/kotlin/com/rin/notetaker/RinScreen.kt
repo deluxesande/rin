@@ -187,7 +187,7 @@ private fun RinMenus(app: MainActivity, menu: RinMenu?, setMenu: (RinMenu?) -> U
             SheetAction("share", "Share") { next -> next { done() } },
             SheetAction("trash", "Delete", destructive = true) { next -> next { setMenu(null); app.deleteLecture(menu.lecture) } },
         )) { setMenu(null) }
-        is RinMenu.ForFolder -> RinActionSheet(menu.course.name, lectureCount(app.libraryLectures.count { it.unit == menu.course.id }), listOf(
+        is RinMenu.ForFolder -> RinActionSheet(menu.course.name, lectureCount(app.libraryLectures.count { it.folder.ifBlank { it.unit } == menu.course.id }), listOf(
             SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameFolder(menu.course)) } },
             SheetAction("folderAdd", "New folder") { next -> next { setMenu(RinMenu.NewFolder) } },
             SheetAction("share", "Share") { next -> next { done() } },
@@ -195,7 +195,7 @@ private fun RinMenus(app: MainActivity, menu: RinMenu?, setMenu: (RinMenu?) -> U
                 next { setMenu(null); if (app.isLocalFolder(menu.course)) app.deleteFolder(menu.course) else app.showToast(ToastKind.Success) }
             },
         )) { setMenu(null) }
-        is RinMenu.MoveLecture -> RinMoveSheet(app.libraryCourses, { done() }) { setMenu(null) }
+        is RinMenu.MoveLecture -> RinMoveSheet(app.libraryCourses, { setMenu(null); app.moveLecture(menu.lecture, it) }, { setMenu(null) })
         is RinMenu.RenameLecture -> RinFolderSheet("Rename", "Save", title(menu.lecture, app.content[menu.lecture.id]), 0,
             { _, _ -> done() }, { setMenu(null) }, withColors = false)
         is RinMenu.RenameFolder -> RinFolderSheet("Rename folder", "Save", menu.course.name, app.folderTint(menu.course) ?: 0,
@@ -211,7 +211,7 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMe
     val courses = app.libraryCourses
     val courseNames = courses.associate { it.id to it.name }
     val available = app.libraryLectures.filter(app::visible)
-    val byCourse = available.groupBy { it.unit }
+    val byCourse = available.groupBy { it.folder.ifBlank { it.unit } }
     val scope = app.currentCourse
     val term = query.trim()
     val showCourses = scope == null && section != NAV_NOTES
@@ -220,7 +220,7 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMe
         it.name.contains(term, ignoreCase = true) || it.id.contains(term, ignoreCase = true)
     } else emptyList()
     val filtered = available.filter { lecture ->
-        (scope == null || lecture.unit == scope.id) &&
+        (scope == null || lecture.folder.ifBlank { lecture.unit } == scope.id) &&
             listOf(title(lecture, app.content[lecture.id]), lecture.unit, courseNames[lecture.unit].orEmpty(), date(lecture))
                 .any { it.contains(term, ignoreCase = true) }
     }
@@ -259,19 +259,14 @@ private fun LibraryView(app: MainActivity, section: Int, listView: Boolean, onMe
             else Section(if (scope == null) "Recent lectures" else "Lectures")
         }
         if (!showLectures && visibleCourses.isEmpty()) {
-            Section(if (term.isNotBlank()) "No matches" else "No courses yet")
-            Text(if (term.isNotBlank()) "Try a different course name." else "Sign in to load your courses from Rin.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            if (app.account == null && term.isBlank()) RinButton("Connect Rin", { app.settingsOpen = true }, kind = RinButtonKind.Text)
+            if (term.isNotBlank()) RinEmptyState("search", "No matches") else RinEmptyState("folder", "No folders yet", "Create one, or sign in to load your courses.") {
+                RinButton("New folder", { onMenu(RinMenu.NewFolder) }, icon = "folderAdd")
+            }
         }
         if (showLectures && filtered.isEmpty() && (visibleCourses.isEmpty() || term.isBlank())) {
-            if (term.isNotBlank()) Section("No matches")
-            else Text("No lectures yet", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(if (term.isNotBlank()) "Try a different course, title, or date." else "Record a lecture to add a document here. You can record even when you’re offline.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            if (app.account == null && term.isBlank()) {
-                RinButton("Connect Rin to send recordings", { app.settingsOpen = true }, kind = RinButtonKind.Text)
+            if (term.isNotBlank()) RinEmptyState("search", "No matches", "Try another title, course or date.")
+            else RinEmptyState("mic", "No lectures yet", "Tap the mic to record your first one.") {
+                if (app.account == null) RinButton("Connect Rin", { app.settingsOpen = true }, kind = RinButtonKind.Soft)
             }
         }
         val shown = if (showLectures) filtered else emptyList()
@@ -480,7 +475,7 @@ private fun LectureView(app: MainActivity, lecture: Lecture) {
     val hasContent = result != null && (result.notes.isNotBlank() || result.transcript.isNotBlank())
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
         Text(title(lecture, result), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        val unitLabel = if (app.isPreviewLecture(lecture)) "Sample lecture" else lecture.unit
+        val unitLabel = if (app.isPreviewLecture(lecture)) "Sample lecture" else if (lecture.unit == INBOX) "Inbox" else lecture.unit
         Text(listOf(date(lecture), unitLabel).filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
         if (result?.status != "done" || !hasContent) {
             Spacer(Modifier.height(20.dp))
@@ -572,7 +567,7 @@ private fun AccountView(app: MainActivity) {
 
 private fun date(lecture: Lecture): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(lecture.createdAt))
 private fun title(lecture: Lecture, content: LectureContent?): String = content?.title?.takeIf(String::isNotBlank)
-    ?: if (lecture.unit.isBlank()) "Lecture recording" else "${lecture.unit} lecture"
+    ?: if (lecture.unit.isBlank() || lecture.unit == INBOX) "Lecture recording" else "${lecture.unit} lecture"
 private fun status(lecture: Lecture, content: LectureContent?): String = when {
     content?.status == "done" -> "Notes ready"
     content?.status == "failed" -> "Processing failed"
