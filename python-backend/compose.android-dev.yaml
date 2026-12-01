@@ -1,10 +1,10 @@
 # Emulator-only override: docker compose -f compose.yaml -f compose.android-dev.yaml --env-file .env up -d api
-# Turns on the "Authorization: Dev <uuid>" header and exposes the API on this machine's loopback only, so the Android
-# emulator (10.0.2.2) can reach it but nothing on the LAN can. Never use this for a real phone or a shared network.
+# Turns on the "Authorization: Dev <uuid>" header and exposes the API on this machine's loopback only. Phones and emulators reach it
+# through `adb reverse tcp:8000 tcp:8000 tcp:9000 tcp:9000`, so nothing on the LAN can. Never use this on a shared network.
 services:
   api:
     environment:
       AUTH_ALLOW_INSECURE_DEV: "true"
-      S3_PUBLIC_ENDPOINT: 10.0.2.2:9000  # presigned upload URLs must be reachable from the emulator
+      S3_PUBLIC_ENDPOINT: 127.0.0.1:9000  # reached through `adb reverse tcp:9000 tcp:9000` (phone or emulator)
     ports: !override
       - "127.0.0.1:8000:8000"

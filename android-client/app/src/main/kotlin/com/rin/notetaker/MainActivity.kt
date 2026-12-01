@@ -138,8 +138,8 @@ class MainActivity : ComponentActivity() {
     internal var content by mutableStateOf<Map<String, LectureContent>>(emptyMap())
         private set
     private val prefs by lazy { getSharedPreferences("server", MODE_PRIVATE) }
-    internal val savedApi get() = prefs.getString("api", if (BuildConfig.DEBUG) "http://10.0.2.2:8000" else "").orEmpty()
-    internal val savedAuth get() = prefs.getString("auth", if (BuildConfig.DEBUG) "http://10.0.2.2:3000" else "").orEmpty()
+    internal val savedApi get() = prefs.getString("api", if (BuildConfig.DEBUG) "http://127.0.0.1:8000" else "").orEmpty()
+    internal val savedAuth get() = prefs.getString("auth", if (BuildConfig.DEBUG) "http://127.0.0.1:3000" else "").orEmpty()
     private val mic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) startRecording() else message = "Microphone access is needed to record. You can allow it in Android Settings."
     }

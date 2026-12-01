@@ -55,3 +55,17 @@ Interface icons are from [Reicon](https://reicon.dev) (Dev Chauhan, MIT License)
 ## Where recordings go
 
 Stopping a recording uploads and processes it straight away, with no prompt. A recording made inside a folder is filed there; any other goes to an **Inbox** course that the app creates on first use. Move it to a folder whenever you like from its "..." menu (this changes where it is shown on the phone; the server keeps it under the course it was sent to). Short recordings (under 25 words) return the spoken words as the notes rather than generated text.
+
+## Testing on a physical phone
+
+The debug build talks to `http://127.0.0.1:8000`, reached over USB so nothing is exposed to the network:
+
+```sh
+cd python-backend
+docker compose -f compose.yaml -f compose.android-dev.yaml --env-file .env up -d --no-deps api
+adb reverse tcp:8000 tcp:8000
+adb reverse tcp:9000 tcp:9000
+adb install -r ../android-client/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Open **Account**, scroll down, and tap **Use dev account (skip sign-in)**. The `adb reverse` rules last until the phone is unplugged or adb restarts. The same setup works for the emulator.
