@@ -364,7 +364,7 @@ private val BAR_ROW = 76.dp
 private val IDLE_LIFT = 14.dp     // the idle mic already sits raised in a cradle cut from the bar
 private val ORB_LIFT = 28.dp      // only a small rise from the idle position while recording
 private val IDLE_NOTCH = 36.dp    // idle mic radius (28 dp) plus an 8 dp gap
-private val ORB_NOTCH = 54.dp     // the cradle widens just enough to hold the grown orb
+private val ORB_NOTCH = 62.dp     // the cradle widens just enough to hold the grown orb
 
 /**
  * Five equal slots keep the mic exactly centered. The bar is always cut away around the raised mic; while recording

@@ -52,6 +52,10 @@ internal fun RecordingSignal(start: Long, readAmplitude: () -> Int, presence: Fl
         initialValue = 0f, targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "Orb phase",
     )
+    // A slow breath, like an inhale and exhale, and a ripple that leaves the orb every few seconds.
+    val infinite = rememberInfiniteTransition(label = "Orb life")
+    val breath by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
+    val ripple by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "Ripple")
     val palette = if (dark) pearlPalette else warmPalette
     val haloPaint = remember(palette) {
         val stops = FloatArray(33) { it / 32f }
@@ -64,9 +68,19 @@ internal fun RecordingSignal(start: Long, readAmplitude: () -> Int, presence: Fl
     }
     Canvas(modifier) {
         val center = Offset(size.width / 2, size.height / 2)
-        val radius = (28f + 14f * presence + 8f * voice).dp.toPx()
-        drawHalo(haloPaint, center, radius * (2.9f + 1.0f * voice), presence * (.55f + .4f * voice))
-        drawOrb(palette, center, radius, phase, voice, presence)
+        val radius = (28f + 14f * presence + 8f * voice + 4f * breath * presence).dp.toPx()
+        drawHalo(haloPaint, center, radius * (2.9f + .5f * breath + 1.0f * voice), presence * (.5f + .12f * breath + .4f * voice))
+        // Two soft ripples, half a cycle apart, widen and fade away from the orb; speech makes them brighter.
+        for (k in 0..1) {
+            val t = (ripple + k * .5f) % 1f
+            val fade = (1f - t) * (1f - t)
+            drawCircle(Color(palette.halo).copy(alpha = (fade * (.26f + .36f * voice) * presence).coerceIn(0f, 1f)), radius = radius * (1.06f + 1.45f * t),
+                center = center, style = androidx.compose.ui.graphics.drawscope.Stroke((1f + 2.5f * (1f - t)).dp.toPx()))
+        }
+        // The body swells and softens with the breath, like something alive and warm under the surface.
+        scale(1f + .05f * breath * presence + .06f * voice, 1f - .04f * breath * presence - .03f * voice, pivot = center) {
+            drawOrb(palette, center, radius, phase, voice, presence)
+        }
     }
 }
 
@@ -84,7 +98,7 @@ private fun DrawScope.drawHalo(paint: Paint, center: Offset, radius: Float, alph
 
 private fun DrawScope.drawOrb(p: OrbPalette, c: Offset, r: Float, phase: Float, voice: Float, presence: Float) {
     // Low-frequency harmonics deform the edge; voice raises their amplitude. Integer frequencies loop seamlessly.
-    val wobble = 0.008f + 0.034f * voice
+    val wobble = 0.045f + 0.08f * voice
     val body = Path().apply {
         val steps = 120
         for (i in 0..steps) {
@@ -97,7 +111,7 @@ private fun DrawScope.drawOrb(p: OrbPalette, c: Offset, r: Float, phase: Float, 
         }
         close()
     }
-    val lit = Offset(c.x - .30f * r, c.y - .34f * r)
+    val lit = Offset(c.x + (-.30f + .06f * sin(phase)) * r, c.y + (-.34f + .05f * cos(phase)) * r)
     clipPath(body) {
         drawRect(Brush.radialGradient(0f to p.highlight, .30f to p.light, .68f to p.body, 1f to p.edge, center = lit, radius = 1.55f * r),
             alpha = presence)
