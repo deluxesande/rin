@@ -1,0 +1,253 @@
+package com.rin.notetaker
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+private val settle = CubicBezierEasing(.23f, 1f, .32f, 1f)
+
+/** A Reicon glyph on its 24 dp grid. Outline by default; the filled weight marks the current destination. */
+@Composable
+internal fun Glyph(
+    name: String, label: String? = null, tint: Color = MaterialTheme.colorScheme.onSurface,
+    size: Dp = 24.dp, filled: Boolean = false,
+) {
+    val icon = remember(name) { RinIcons.named(name) }
+    val shapes = if (filled) icon.filled else icon.outline
+    val paths = remember(shapes) {
+        shapes.map { shape -> PathParser().parsePathString(shape.d).toPath().also { if (shape.evenOdd) it.fillType = PathFillType.EvenOdd } }
+    }
+    Canvas(Modifier.size(size).then(if (label == null) Modifier else Modifier.semantics { contentDescription = label })) {
+        val unit = this.size.width / 24f
+        scale(unit, unit, pivot = Offset.Zero) {
+            shapes.forEachIndexed { i, shape ->
+                withTransform({ scale(shape.scale, shape.scale, Offset.Zero) }) {
+                    if (shape.stroke) drawPath(paths[i], tint, style = Stroke(shape.strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    else drawPath(paths[i], tint)
+                }
+            }
+        }
+    }
+}
+
+/** Screen header: a quiet wordmark or title, with a soft round back control when the screen is a subpage. */
+@Composable
+internal fun RinHeader(title: String, onBack: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(colors.surfaceContainer)
+                .clickable(role = Role.Button, onClickLabel = "Back", onClick = onBack), contentAlignment = Alignment.Center) {
+                Glyph("back", "Back", size = 22.dp)
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
+
+/** A pill field set into the page like a paper slot: no outline, it only lifts a little when focused. */
+@Composable
+internal fun RinSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    var focused by remember { mutableStateOf(false) }
+    val fill by animateColorAsState(if (focused) colors.surfaceContainerHigh else colors.surfaceContainer, tween(180, easing = settle), label = "Search fill")
+    Row(modifier.height(52.dp).clip(CircleShape).background(fill).padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph("search", tint = colors.onSurfaceVariant, size = 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) Text(placeholder, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            BasicTextField(value, onValueChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = placeholder }, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary))
+        }
+        if (value.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Clear search") { onValueChange("") },
+            contentAlignment = Alignment.Center) { Glyph("close", "Clear search", tint = colors.onSurfaceVariant, size = 18.dp) }
+    }
+}
+
+/** A pill with a sliding thumb. The thumb follows the selection with a critically damped spring, so it can be interrupted. */
+@Composable
+internal fun RinSegmented(
+    selected: Int, onSelect: (Int) -> Unit, descriptions: List<String>, itemWidth: Dp, modifier: Modifier = Modifier,
+    itemHeight: Dp = 40.dp, item: @Composable (index: Int, selected: Boolean, ink: Color) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val thumb by animateDpAsState(itemWidth * selected, spring(dampingRatio = 1f, stiffness = 520f), label = "Thumb")
+    Box(modifier.clip(CircleShape).background(colors.surfaceContainer).padding(3.dp).selectableGroup()) {
+        Box(Modifier.offset(x = thumb).size(itemWidth, itemHeight).background(colors.onSurface, CircleShape))
+        Row {
+            descriptions.forEachIndexed { i, description ->
+                val ink by animateColorAsState(if (i == selected) colors.surface else colors.onSurfaceVariant, tween(160), label = "Segment ink")
+                Box(Modifier.size(itemWidth, itemHeight).clip(CircleShape)
+                    .selectable(selected = i == selected, role = Role.RadioButton, onClick = { onSelect(i) })
+                    .semantics { contentDescription = description }, contentAlignment = Alignment.Center) { item(i, i == selected, ink) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RinViewToggle(listView: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    RinSegmented(if (listView) 1 else 0, { onChange(it == 1) }, listOf("Grid view", "List view"), 44.dp, modifier, itemHeight = 40.dp) { i, _, ink ->
+        Glyph(if (i == 0) "grid" else "list", tint = ink, size = 20.dp)
+    }
+}
+
+@Composable
+internal fun RinTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    RinSegmented(selected, onSelect, labels, 116.dp, modifier, itemHeight = 40.dp) { i, _, ink ->
+        Text(labels[i], color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+internal enum class RinButtonKind { Primary, Soft, Text }
+
+@Composable
+internal fun RinButton(
+    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind: RinButtonKind = RinButtonKind.Primary,
+    enabled: Boolean = true, icon: String? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(if (pressed) .97f else 1f, spring(dampingRatio = 1f, stiffness = 700f), label = "Press")
+    val fill = when (kind) { RinButtonKind.Primary -> colors.onSurface; RinButtonKind.Soft -> colors.surfaceContainerHigh; RinButtonKind.Text -> Color.Transparent }
+    val ink = when (kind) { RinButtonKind.Primary -> colors.surface; RinButtonKind.Soft -> colors.onSurface; RinButtonKind.Text -> colors.primary }
+    Row(modifier.heightIn(min = 48.dp).graphicsLayer { scaleX = press; scaleY = press; alpha = if (enabled) 1f else .4f }
+        .clip(CircleShape).background(fill)
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = if (kind == RinButtonKind.Text) 12.dp else 24.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) { Glyph(icon, tint = ink, size = 18.dp); Spacer(Modifier.width(8.dp)) }
+        Text(text, color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+internal fun RinField(
+    label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text, secret: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    var focused by remember { mutableStateOf(false) }
+    val fill by animateColorAsState(if (focused) colors.surfaceContainerHigh else colors.surfaceContainer, tween(180, easing = settle), label = "Field fill")
+    Column(modifier) {
+        Text(label, Modifier.padding(start = 4.dp, bottom = 6.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(fill).padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart) {
+            BasicTextField(value, onValueChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = label }, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
+                keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboardType),
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
+        }
+    }
+}
+
+@Composable
+internal fun RinChoiceRow(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (selected) colors.primaryContainer else colors.surface, tween(180, easing = settle), label = "Choice fill")
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(fill)
+        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = if (selected) colors.onPrimaryContainer else colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+        if (selected) Glyph("check", tint = colors.onPrimaryContainer, size = 20.dp)
+    }
+}
+
+/** A library row: a paper-colored tile for the icon, then title and detail. */
+@Composable
+internal fun RinListRow(icon: String, title: String, detail: String, onOpen: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onOpen).padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer), contentAlignment = Alignment.Center) {
+            Glyph(icon, tint = colors.onSurface, size = 22.dp)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+internal fun RinProgress(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val travel by rememberInfiniteTransition(label = "Progress").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart), label = "Progress travel")
+    Canvas(modifier.fillMaxWidth().height(3.dp)) {
+        drawRect(colors.surfaceContainerHigh)
+        val segment = size.width * .35f
+        drawRoundRect(colors.onSurface, Offset(-segment + (size.width + segment) * travel, 0f), androidx.compose.ui.geometry.Size(segment, size.height),
+            androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+    }
+}
