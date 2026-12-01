@@ -9,6 +9,7 @@ Student lecture notetaker: clients (Android now; Windows and web later) record l
 - CI/CD: `.github/workflows/backend.yml` runs pyright + auth-service tsc, then the full Compose stack and `tests/run_all.sh` on every PR; pushes to `main` publish `rin-api` and `rin-auth` images to GHCR. Keep `run_all.sh` green, CI runs exactly it.
 
 ## Standing rule: optimize everything
+- Before changing audio processing, segmented delivery, worker scheduling, or benchmark code, complete the reading list in the [audio optimization handoff](tests/AUDIO_OPTIMIZATION.md).
 - Handle concurrent requests: never block the event loop. CPU/disk-heavy work (pydub, ffmpeg, big writes) goes through `run_in_threadpool` / `asyncio.to_thread` or a worker.
 - Load heavy resources once per process (the Vosk `Model`, cached in `services/ai/transcription.py`); create one `KaldiRecognizer` per chunk. The model folder lives in `models/` (git-ignored, download from https://alphacephei.com/vosk/models).
 - Stream, don't buffer: bounded memory per request regardless of lecture length.
