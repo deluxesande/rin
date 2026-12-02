@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, Text, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -112,6 +112,15 @@ class Transcript(Base):
     title: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)  # cleaned, structured markdown notes
+
+
+class TranscriptStorageCleanup(Base):
+    __tablename__ = "transcript_storage_cleanup"
+
+    # No foreign key: the storage record survives deletion of the transcript.
+    transcript_id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
+    upload_keys: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    ready_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class LecturerHint(Base):

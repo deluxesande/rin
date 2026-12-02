@@ -71,6 +71,14 @@ Add a course unit. Every transcript must belong to one.
 
 ## Transcripts (lectures)
 
+### `POST /transcripts/bulk-delete`
+
+Send `{ "transcript_ids": ["<uuid>", "..."] }` with 1–100 IDs. Authentication is required. `204 No Content` means all matching transcripts owned by the student were deleted, including associated notes, hints, jobs and chunk rows. Missing, already-deleted, duplicate and foreign IDs do not change the response. Shared courses and other students’ data are not deleted.
+
+`409` means the batch was not applied because one of the owned transcripts is busy; keep local files and retry later. Invalid IDs and out-of-range batches return `422`. Clients should only delete local files once every batch is accepted.
+
+Audio cleanup runs asynchronously and retries on storage failures. Where an upload was registered, cleanup waits for signed upload policies to expire (currently 15 minutes plus one minute of grace).
+
 ### `GET /transcripts`
 
 Lists only the caller's transcripts, newest `created_at` first (id breaks ties).

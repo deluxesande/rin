@@ -7,10 +7,9 @@ from pydantic import BaseModel
 
 import settings
 from services.auth.student import CurrentStudent, current_student
-from services.jobs.add import add_segment
-from services.storage.s3 import presign_upload
+from services.jobs.add import register_segment
 from services.transcripts.add import add_transcript
-from services.transcripts.get import has_transcript
+from services.db.ids import valid_uuid
 from services.units.add import check_unit_text, normalize_code
 
 router = APIRouter()
@@ -44,13 +43,10 @@ async def add_new_segment(transcript_id: str, body: SegmentIn, student: CurrentS
     if not 0 <= body.seq < settings.MAX_SEGMENTS:
         return JSONResponse({"error": f"seq must be between 0 and {settings.MAX_SEGMENTS - 1}"}, status_code=400)
 
-    # 2. The transcript must exist
-    if not await run_in_threadpool(has_transcript, transcript_id, student.id):
+    # 2. Check ownership, register the segment and sign its upload under the same transcript lock.
+    if not valid_uuid(transcript_id):
         return JSONResponse({"error": "Transcript not found"}, status_code=404)
-
-    # 3. Register the segment (a retried seq gets its existing job back)
-    job = await run_in_threadpool(add_segment, transcript_id, body.seq, suffix)
-
-    # 4. Not uploaded yet: hand out a fresh upload URL. Already uploaded: nothing to send.
-    upload = await run_in_threadpool(presign_upload, job["object_key"]) if job["status"] == "uploading" else None
-    return {"job_id": job["id"], "status": job["status"], "upload": upload}
+    job = await run_in_threadpool(register_segment, transcript_id, body.seq, suffix, student.id)
+    if job is None:
+        return JSONResponse({"error": "Transcript not found"}, status_code=404)
+    return job
