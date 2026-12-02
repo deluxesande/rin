@@ -51,6 +51,43 @@ If any step fails, the job becomes `failed` and the original stays in storage un
 
 ---
 
+## Corrections
+
+Each student has one personal spelling-correction dictionary, applied to their own transcripts and notes only (not shared units, other students, or past papers). A correction is applied at **read time**: adding one instantly fixes every past lecture and note it matches, and stored text is never rewritten. Deleting a correction instantly stops that fix on the next read, including for lectures where it previously applied.
+
+### Matching rules (deterministic, no ML)
+
+A correction's `wrong` text matches an occurrence in served text when, after case-folding and whitespace/punctuation normalization, they are:
+
+1. **Exactly equal**, case-insensitively. Always applies, at any length: this is exactly what the student highlighted.
+2. **The same word in the other number form** (singular↔plural), using a small suffix ruleset (`-s`/`-es`/`-ies`). Pluralizing `wrong` (so its plural occurrence is also caught) applies from 4 characters up; singularizing `wrong` (so its singular occurrence is also caught) needs 7+ characters — stripping a plural suffix tends to land on a shorter, more generic root word (e.g. "childs" → "child") that's more likely to appear elsewhere unrelated. `right` is pluralized/singularized the same way the match was found, so number agreement is kept ("eigenvalues" → "eigenvectors", not "eigenvector").
+3. **The same phrase once spacing, hyphens and punctuation are removed**, so "data base", "data-base" and "database" all match each other. The same number rule from (2) applies to the whole phrase, treated as one long word.
+4. **One character different** (inserted, deleted or substituted) from `wrong`, for a single word of 6+ characters only, at its exact form (not its plural sibling). Shorter words are skipped: common short words have too many close neighbours for a one-edit match to stay safe.
+
+Matching is case-insensitive; the replacement keeps the matched text's capitalization style (ALL-CAPS, Capitalized, or as typed) rather than always using `right` verbatim.
+
+New notes also get the dictionary passed into the generation prompt as a spelling preference, so freshly generated text is more likely to use the right spelling directly; this is in addition to, not instead of, the read-time matching above.
+
+### `GET /corrections`
+
+**Response `200`:** every correction for the caller, sorted by normalized `wrong` text: `[{"id": "...", "wrong": "recieve", "right": "receive", "created_at": "..."}, ...]`.
+
+### `POST /corrections`
+
+Add or update a correction. **Upsert by `wrong` text** (case/whitespace-normalized): resubmitting the same `wrong` updates `right` on the existing row (same `id` and `created_at`) instead of creating a duplicate.
+
+**Body (JSON):** `{"wrong": "recieve", "right": "receive"}`. Both 1-100 characters.
+
+**Checks:** empty (after trimming) or over-length fields, NUL characters, or `wrong` and `right` normalizing to the same text all give `400 {"error": "..."}`.
+
+**Response `200`:** the stored correction: `{"id": "...", "wrong": "recieve", "right": "receive", "created_at": "..."}`.
+
+### `DELETE /corrections/{correction_id}`
+
+**Response `204`** if the caller owned that correction (now deleted); `404` if it doesn't exist or belongs to another student.
+
+---
+
 ## Units
 
 ### `POST /units`

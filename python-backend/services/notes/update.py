@@ -2,6 +2,7 @@ from sqlalchemy import delete, insert, select, update
 
 from services.ai import gemini
 from services.ai.notes import generate_notes
+from services.corrections.get import list_corrections
 from services.db.engine import connection
 from services.db.models import LecturerHint, NoteChunk, Topic, Transcript
 from services.topics.update import recompute_stats
@@ -10,12 +11,13 @@ from services.topics.update import recompute_stats
 def update_notes(transcript_id: str) -> None:
     # 1. Snapshot sources, then release the transaction before calling Gemini.
     with connection() as db:
-        lecture = db.execute(select(Transcript.unit_id, Transcript.full_text).where(Transcript.id == transcript_id)).one()
+        lecture = db.execute(select(Transcript.unit_id, Transcript.full_text, Transcript.student_id).where(
+            Transcript.id == transcript_id)).one()
         chunks = [dict(row) for row in db.execute(select(
             NoteChunk.id, NoteChunk.seq, NoteChunk.idx, NoteChunk.content, NoteChunk.start_time,
         ).where(NoteChunk.transcript_id == transcript_id).order_by(NoteChunk.seq, NoteChunk.idx)).mappings()]
         topics = dict(db.execute(select(Topic.name, Topic.id).where(Topic.unit_id == lecture.unit_id)).tuples().all())
-    result = generate_notes(lecture.full_text, chunks, list(topics))
+    result = generate_notes(lecture.full_text, chunks, list(topics), list_corrections(lecture.student_id))
     names = {name.lower(): topic_id for name, topic_id in topics.items()}
     positions = {(row["seq"], row["idx"]): row["id"] for row in chunks}
 

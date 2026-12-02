@@ -1,5 +1,6 @@
 from sqlalchemy import func, select
 
+from services.corrections.get import get_matcher
 from services.db.engine import connection
 from services.db.ids import valid_uuid
 from services.db.models import Chunk, Job, NoteChunk, Transcript
@@ -27,12 +28,13 @@ def get_transcript(transcript_id: str, student_id: str | None = None) -> dict | 
             .join(Job, Job.id == Chunk.job_id)
             .where(Job.transcript_id == transcript_id, Chunk.transcript.is_(None))
         ).scalar_one()
+    full_text = get_matcher(student_id).apply(row[3]) if student_id is not None else row[3]
     return {
         "id": transcript_id,
         "unit_id": row[0],
         "student_id": row[1],
         "audio_file_url": row[2],
-        "full_text": row[3],
+        "full_text": full_text,
         "failed_chunks": failed,
         "segments_done": sum(s[2] == "done" for s in segments),
         "segments_total": len(segments),
@@ -55,7 +57,9 @@ def get_note_chunks(transcript_id: str, student_id: str | None = None) -> list[d
             .where(NoteChunk.transcript_id == transcript_id)
             .order_by(NoteChunk.seq, NoteChunk.idx)
         ).all()
-    return [{"seq": r[0], "idx": r[1], "start_time": r[2], "content": r[3]} for r in rows]
+    matcher = get_matcher(student_id) if student_id is not None else None
+    return [{"seq": r[0], "idx": r[1], "start_time": r[2],
+             "content": matcher.apply(r[3]) if matcher else r[3]} for r in rows]
 
 
 def has_transcript(transcript_id: str, student_id: str | None = None) -> bool:

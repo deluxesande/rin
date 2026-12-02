@@ -114,6 +114,23 @@ class Transcript(Base):
     notes: Mapped[str | None] = mapped_column(Text)  # cleaned, structured markdown notes
 
 
+class Correction(Base):
+    # A student's personal spelling fix, applied to their own transcripts and notes at read time (never rewrites stored text)
+    __tablename__ = "corrections"
+
+    id: Mapped[str] = uuid_pk()
+    student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
+    wrong: Mapped[str] = mapped_column(Text)
+    wrong_normalized: Mapped[str] = mapped_column(Text)  # casefolded, whitespace-collapsed; the upsert and lookup key
+    right: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = created_at()
+
+    __table_args__ = (
+        # One entry per spelling per student; resubmitting the same wrong text updates it instead of duplicating
+        Index("corrections_student_wrong", "student_id", "wrong_normalized", unique=True),
+    )
+
+
 class TranscriptStorageCleanup(Base):
     __tablename__ = "transcript_storage_cleanup"
 
