@@ -9,20 +9,6 @@ from services.storage.keys import upload_key
 from services.storage.s3 import presign_upload
 
 
-def register_segment(transcript_id: str, seq: int, suffix: str, student_id: str) -> tuple[int, dict | None]:
-    with connection() as db:
-        # Serialize admission with finish without blocking foreign-key checks on the lecture.
-        lecture = db.execute(select(Transcript.finished_at, Transcript.expected_segments).where(
-            Transcript.id == transcript_id, Transcript.student_id == student_id,
-        ).with_for_update(key_share=True)).first()
-        if lecture is None:
-            return 404, None
-        if lecture.finished_at is not None and (lecture.expected_segments is None or seq >= lecture.expected_segments):
-            existing = get_segment(db, transcript_id, seq)
-            return (200, existing) if existing is not None else (409, None)
-        return 200, insert_segment(db, transcript_id, seq, suffix)
-
-
 def add_segment(transcript_id: str, seq: int, suffix: str) -> dict:
     with connection() as db:
         return insert_segment(db, transcript_id, seq, suffix)
