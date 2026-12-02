@@ -30,7 +30,12 @@ async def ask(body: AskIn, student: CurrentStudent = Depends(current_student)):
     if error := check_unit_text(body.unit_id):
         raise HTTPException(400, error)
     try:
-        return await run_in_threadpool(ask_notes, body.question, student.id, body.unit_id, body.limit)
+        result = await run_in_threadpool(ask_notes, body.question, student.id, body.unit_id, body.limit)
+        if result is None:
+            raise HTTPException(404, "Unit not found")
+        return result
+    except HTTPException:
+        raise
     except Exception:
         logger.error("Ask notes failed")
         raise HTTPException(502, "Could not answer right now; try again") from None

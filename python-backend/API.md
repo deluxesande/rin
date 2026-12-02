@@ -92,17 +92,31 @@ Add or update a correction. **Upsert by `wrong` text** (case/whitespace-normaliz
 
 ### `POST /units`
 
-Add a course unit. Every transcript must belong to one.
+Add a course unit, personal to the authenticated student. Every transcript must belong to one.
+
+Units are not shared: two students can each have their own unit with the exact same code (e.g. both `"INBOX"`), completely independently. A unit's `id` in every request and response is always the student's own code string, never an internal identifier.
 
 **Body (JSON):** `{"id": "CSC 2101", "name": "Data Structures"}`. `id` is the unit code.
 
-**Checks, in order:** the code (after normalizing to upper case and single spaces) must be 1-20 characters, else `400 {"error": "Unit code must be 1-20 characters"}`; the name (trimmed) 1-200 characters, else `400`. A code that already exists gives `409 {"error": "That unit code already exists"}`; the database decides, so two simultaneous requests can't both create it.
+**Checks, in order:** the code (after normalizing to upper case and single spaces) must be 1-20 characters, else `400 {"error": "Unit code must be 1-20 characters"}`; the name (trimmed) 1-200 characters, else `400`. A code this student already has gives `409 {"error": "You already have a unit with that code"}`; the database decides per student, so two simultaneous requests can't both create it, but another student can freely use the same code.
 
 **Response `201`:** the stored unit, normalized: `{"id": "CSC 2101", "name": "Data Structures"}`.
 
 ### `GET /units`
 
-**Response `200`:** every unit, sorted by code: `[{"id": "BIO 1001", "name": "Biology"}, ...]`. Not paginated yet (marked `# Shortcut:`).
+**Response `200`:** only the caller's own units, sorted by code: `[{"id": "BIO 1001", "name": "Biology"}, ...]`. Not paginated yet (marked `# Shortcut:`).
+
+### `DELETE /units/{unit_id}`
+
+Deletes a unit the caller owns, and everything under it: its transcripts (through the same bulk-delete path as `POST /transcripts/bulk-delete`, including asynchronous storage cleanup), topics, papers, questions and topic stats.
+
+**Response `204`:** deleted. **`404`**: not this student's unit (unknown code, or someone else's — indistinguishable). **`409`**: a transcript in this unit is busy (a job still processing); nothing was deleted, retry later.
+
+---
+
+## Personal units (how every unit_id works)
+
+Every endpoint below that takes a `unit_id` — `POST /transcripts`, `GET`/`POST /papers`, `GET /topics`, `POST /ask` — resolves that code against the **authenticated caller's own units only**. A code that doesn't exist, or exists but belongs to another student, is **`404`** in both cases: the response never reveals whether someone else has a unit with that code. `GET /topics/{topic_id}` enforces the same rule by its unit's owner, since a topic id alone doesn't carry an explicit unit_id in the request.
 
 ---
 

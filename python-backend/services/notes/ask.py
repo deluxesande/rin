@@ -7,6 +7,7 @@ import settings
 from services.ai import gemini
 from services.db.engine import connection
 from services.db.models import NoteChunk, Question, Transcript
+from services.units.get import resolve_unit
 
 
 class Answer(BaseModel):
@@ -14,7 +15,11 @@ class Answer(BaseModel):
     citations: list[int]
 
 
-def ask_notes(question: str, student_id: str, unit_id: str | None = None, limit: int = 8) -> dict:
+def ask_notes(question: str, student_id: str, unit_code: str | None = None, limit: int = 8) -> dict | None:
+    # None when a unit was named but this student has no such unit (unknown code, or someone else's)
+    unit_id = resolve_unit(unit_code, student_id) if unit_code is not None else None
+    if unit_code is not None and unit_id is None:
+        return None
     # 1. Embed outside the transaction; scope every private source before ranking.
     vector = gemini.embed([question], task="RETRIEVAL_QUERY")[0]
     stmt = select(NoteChunk.transcript_id, NoteChunk.start_time, NoteChunk.content.label("text")).outerjoin(

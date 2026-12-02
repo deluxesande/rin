@@ -9,4 +9,4 @@ router = APIRouter()
 
 @router.get("")
 async def get_unit_list(student: CurrentStudent = Depends(current_student)):
-    return await run_in_threadpool(get_units)
+    return await run_in_threadpool(get_units, student.id)

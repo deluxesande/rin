@@ -36,6 +36,7 @@ with test_db(), test_bucket(), TestClient(main.app) as client, TemporaryDirector
     assert delete_ids([str(uuid4()) for _ in range(101)]).status_code == 422
     own = [transcript() for _ in range(100)]
     client.headers["Authorization"] = other
+    assert client.post("/units", json={"id": unit, "name": "Someone else's"}).status_code == 201
     foreign = transcript()
     client.headers["Authorization"] = owner
 

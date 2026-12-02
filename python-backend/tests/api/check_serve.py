@@ -17,7 +17,7 @@ from tests.teststorage import test_bucket
 
 with test_db(), test_bucket(), TestClient(main.app, headers={"Authorization": f"Dev {settings.DEV_STUDENT_ID}"}) as client:
     # A finished segment with one chunk in storage
-    add_unit("CSC 2101", "Data Structures")
+    add_unit(settings.DEV_STUDENT_ID, "CSC 2101", "Data Structures")
     transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
     job = add_segment(transcript_id, 0, ".m4a")

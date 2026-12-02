@@ -33,19 +33,27 @@ class Student(Base):
 
 
 class CourseUnit(Base):
-    # The id is the unit code students know (e.g. "CSC 2101")
+    # Personal to one student: two students can each have their own "INBOX" or "Youtube" unit.
+    # code is the student-chosen label (e.g. "CSC 2101"); id is a surrogate key so every FK stays a plain scalar column.
     __tablename__ = "course_units"
 
-    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    id: Mapped[str] = uuid_pk()
+    owner_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(Text)
+    code_normalized: Mapped[str] = mapped_column(Text)  # upper-cased, whitespace-collapsed; the per-owner uniqueness key
     name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = created_at()
+
+    __table_args__ = (
+        Index("course_units_owner_code", "owner_id", "code_normalized", unique=True),
+    )
 
 
 class Topic(Base):
     __tablename__ = "topics"
 
     id: Mapped[str] = uuid_pk()
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
 
@@ -58,7 +66,7 @@ class Paper(Base):
     __tablename__ = "papers"
 
     id: Mapped[str] = uuid_pk()
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id", ondelete="CASCADE"))
     student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
     year: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(Text, server_default="")
@@ -70,7 +78,7 @@ class Question(Base):
     __tablename__ = "questions"
 
     id: Mapped[str] = uuid_pk()
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id", ondelete="CASCADE"))
     topic_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("topics.id", ondelete="SET NULL"))
     paper_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("papers.id", ondelete="CASCADE"))
     number: Mapped[str | None] = mapped_column(Text)  # as printed on the paper, e.g. "2b"
@@ -102,7 +110,9 @@ class Transcript(Base):
 
     id: Mapped[str] = uuid_pk()
     student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id"))
+    # No ondelete: deleting a unit must go through the explicit bulk-delete path (DELETE /units/{id}),
+    # which removes transcripts safely (storage cleanup) before the unit row itself is deleted.
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id"))
     audio_file_url: Mapped[str | None] = mapped_column(Text)  # the transcript's folder in the bucket (s3://rin/transcripts/<id>/)
     full_text: Mapped[str] = mapped_column(Text, server_default="")  # rebuilt from note_chunks each time a segment finishes
     created_at: Mapped[datetime] = created_at()

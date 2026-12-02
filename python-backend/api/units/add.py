@@ -26,7 +26,7 @@ async def add_new_unit(body: UnitIn, student: CurrentStudent = Depends(current_s
     if not 1 <= len(name) <= 200:
         return JSONResponse({"error": "Unit name must be 1-200 characters"}, status_code=400)
 
-    # 2. Add (the database refuses a duplicate code)
-    if not await run_in_threadpool(add_unit, code, name):
-        return JSONResponse({"error": "That unit code already exists"}, status_code=409)
+    # 2. Add (the database refuses a duplicate code for this student; another student can have the same one)
+    if not await run_in_threadpool(add_unit, student.id, code, name):
+        return JSONResponse({"error": "You already have a unit with that code"}, status_code=409)
     return {"id": code, "name": name}

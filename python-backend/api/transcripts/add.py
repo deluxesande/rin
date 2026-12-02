@@ -10,7 +10,7 @@ import settings
 from services.auth.student import CurrentStudent, current_student
 from services.jobs.add import register_segment
 from services.transcripts.add import add_transcript
-from services.units.add import check_unit_text, normalize_code
+from services.units.add import check_unit_text
 
 router = APIRouter()
 
@@ -28,7 +28,7 @@ class SegmentIn(BaseModel):
 async def add_new_transcript(body: TranscriptIn, student: CurrentStudent = Depends(current_student)):
     if error := check_unit_text(body.unit_id):
         return JSONResponse({"error": error}, status_code=400)
-    transcript_id = await run_in_threadpool(add_transcript, normalize_code(body.unit_id), student.id)
+    transcript_id = await run_in_threadpool(add_transcript, body.unit_id, student.id)
     if transcript_id is None:
         return JSONResponse({"error": "Unit not found"}, status_code=404)
     return {"id": transcript_id}

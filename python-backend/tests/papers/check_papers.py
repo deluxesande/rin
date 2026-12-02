@@ -11,17 +11,30 @@ from sqlalchemy import func, insert, select, update
 import main
 import settings
 from services.db.engine import connection
-from services.db.models import Job, LecturerHint, Question, Topic, Transcript
+from services.db.models import Job, LecturerHint, Question, Student, Topic, Transcript
 from services.jobs.delete import delete_expired_jobs
 from services.papers.get import get_papers
 from services.storage import s3
 from services.topics.get import get_topics
 from services.topics.update import recompute_stats
 from services.units.add import add_unit
+from services.units.get import get_unit
 from tests.testdb import test_db
 from workers import paper
 
 YEAR = datetime.now(timezone.utc).year
+
+
+def papers(code: str, student_id: str) -> list[dict]:
+    result = get_papers(code, student_id)
+    assert result is not None
+    return result
+
+
+def topics(code: str, student_id: str) -> list[dict]:
+    result = get_topics(code, student_id)
+    assert result is not None
+    return result
 
 
 def generate(prompt, schema, **kwargs):
@@ -46,10 +59,16 @@ def download(key: str, dest: Path):
 with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestClient(main.app) as client:
     headers = {"Authorization": f"Dev {uuid4()}"}
     other = {"Authorization": f"Dev {uuid4()}"}
-    add_unit("CSC 2101", "Data Structures")
-    add_unit("CSC 2102", "Unrelated")
+    owner = headers["Authorization"].split()[1]
     with connection() as db:
-        db.execute(insert(Topic).values(unit_id="CSC 2101", name="Trees"))
+        db.execute(insert(Student).values(id=owner, name="Owner"))
+    add_unit(owner, "CSC 2101", "Data Structures")
+    add_unit(owner, "CSC 2102", "Unrelated")
+    unit = get_unit("CSC 2101", owner)
+    assert unit is not None
+    unit_id = unit["id"]
+    with connection() as db:
+        db.execute(insert(Topic).values(unit_id=unit_id, name="Trees"))
     body = {"unit_id": "csc 2101", "year": YEAR, "filename": "exam.PDF"}
 
     # 1. Auth, metadata and signed size policy.
@@ -78,22 +97,26 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
         assert paper.process_next()
         assert generated.call_count == 1
         assert not paper.process_next()
-        assert get_papers("CSC 2101")[0]["status"] == "done"
-        topics = get_topics("CSC 2101")
-        trees = next(t for t in topics if t["name"] == "Trees")
-        assert len(topics) == 2 and trees["frequency"] == 1 and trees["question_count"] == 2
+        assert papers("CSC 2101", owner)[0]["status"] == "done"
+        found_topics = topics("CSC 2101", owner)
+        trees = next(t for t in found_topics if t["name"] == "Trees")
+        assert len(found_topics) == 2 and trees["frequency"] == 1 and trees["question_count"] == 2
         assert abs(trees["likely_score"] - 0.85) < 1e-9
         with connection() as db:
             assert db.execute(select(func.count()).select_from(Question).where(Question.embedding.is_not(None))).scalar_one() == 3
             db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
         assert paper.process_next()  # Retrying replaces questions, not topics or paper frequency.
         assert generated.call_count == 2
-        assert len(client.get(f"/topics/{trees['id']}", headers=other).json()["questions"]) == 2
-        assert client.get("/topics/not-a-uuid", headers=other).status_code == 404
-        assert client.get("/topics?unit_id=CSC%202102", headers=other).json() == []
-        assert client.get("/papers?unit_id=CSC%202101&limit=1", headers=other).json()[0]["id"] == created["paper_id"]
-        assert client.get("/topics?unit_id=CSC%202101&limit=101", headers=other).status_code == 422
-        assert client.get(f"/topics/{trees['id']}?limit=1&offset=1", headers=other).json()["questions"][0]["number"] == "1b"
+        assert len(client.get(f"/topics/{trees['id']}", headers=headers).json()["questions"]) == 2
+        assert client.get("/topics/not-a-uuid", headers=headers).status_code == 404
+        assert client.get("/topics?unit_id=CSC%202102", headers=headers).json() == []
+        assert client.get("/papers?unit_id=CSC%202101&limit=1", headers=headers).json()[0]["id"] == created["paper_id"]
+        assert client.get("/topics?unit_id=CSC%202101&limit=101", headers=headers).status_code == 422
+        assert client.get(f"/topics/{trees['id']}?limit=1&offset=1", headers=headers).json()["questions"][0]["number"] == "1b"
+        # Another student owns no unit with this code at all: never 200, never leaks whether it exists.
+        assert client.get(f"/topics/{trees['id']}", headers=other).status_code == 404
+        assert client.get("/topics?unit_id=CSC%202101", headers=other).status_code == 404
+        assert client.get("/papers?unit_id=CSC%202101", headers=other).status_code == 404
 
         # 2. An older paper increases frequency once and recency uses distinct paper appearances.
         older = client.post("/papers", json={**body, "year": YEAR - 9}, headers=headers).json()
@@ -102,20 +125,20 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
             paper.PaperQuestion(number="1", marks=20, question_type="essay", content="Old tree question", topic="Trees"),
         ])):
             assert paper.process_next()
-        topics = get_topics("CSC 2101")
-        trees = next(t for t in topics if t["name"] == "Trees")
-        sorting = next(t for t in topics if t["name"] == "Sorting")
+        found_topics = topics("CSC 2101", owner)
+        trees = next(t for t in found_topics if t["name"] == "Trees")
+        sorting = next(t for t in found_topics if t["name"] == "Sorting")
         assert trees["frequency"] == 2 and abs(trees["likely_score"] - 0.875) < 1e-9
         assert abs(sorting["likely_score"] - (0.25 + 0.3 / 1.1 + 0.025)) < 1e-9
         with connection() as db:
             transcript_id = db.execute(insert(Transcript).values(
-                student_id=headers["Authorization"].split()[1], unit_id="CSC 2101",
+                student_id=owner, unit_id=unit_id,
             ).returning(Transcript.id)).scalar_one()
             db.execute(insert(LecturerHint), [{"transcript_id": transcript_id, "topic_id": trees["id"], "quote": "Revise trees"} for _ in range(10)])
-        recompute_stats("CSC 2101")
-        trees = get_topics("CSC 2101")[0]
+        recompute_stats(unit_id)
+        trees = topics("CSC 2101", owner)[0]
         assert trees["lecturer_hint_count"] == 10 and abs(trees["likely_score"] - 0.975) < 1e-9
-        detail = client.get(f"/topics/{trees['id']}", headers=other).json()
+        detail = client.get(f"/topics/{trees['id']}", headers=headers).json()
         assert [q["year"] for q in detail["questions"]] == [YEAR, YEAR, YEAR - 9]
 
         # 3. Bad PDFs and failed embedding calls fail the job and retain its PDF.
@@ -123,7 +146,7 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
             db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
         with patch.object(s3, "download", side_effect=lambda key, dest: dest.write_bytes(b"not pdf")):
             assert paper.process_next()
-        assert next(p for p in get_papers("CSC 2101") if p["id"] == created["paper_id"])["status"] == "failed"
+        assert next(p for p in papers("CSC 2101", owner) if p["id"] == created["paper_id"])["status"] == "failed"
         with connection() as db:
             db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
         with patch.object(paper.gemini, "embed", return_value=[]):
@@ -137,5 +160,5 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
         with connection() as db:
             db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
         assert paper.process_next()
-        assert all(0 <= t["likely_score"] <= 1 for t in get_topics("CSC 2101"))
+        assert all(0 <= t["likely_score"] <= 1 for t in topics("CSC 2101", owner))
 print("ok: papers, retries, auth, embeddings, rankings and PDF retention")
