@@ -106,8 +106,9 @@ class Transcript(Base):
     audio_file_url: Mapped[str | None] = mapped_column(Text)  # the transcript's folder in the bucket (s3://rin/transcripts/<id>/)
     full_text: Mapped[str] = mapped_column(Text, server_default="")  # rebuilt from note_chunks each time a segment finishes
     created_at: Mapped[datetime] = created_at()
-    # Set by POST /transcripts/{id}/finish: no more segments are coming, so the notes job can run once all are done
+    # Final segment count is fixed on finish; declared segments may still arrive afterward.
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expected_segments: Mapped[int | None] = mapped_column(Integer)
     # Written by the notes (text) job
     title: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)

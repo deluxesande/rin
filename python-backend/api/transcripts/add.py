@@ -1,4 +1,5 @@
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
@@ -9,7 +10,6 @@ import settings
 from services.auth.student import CurrentStudent, current_student
 from services.jobs.add import register_segment
 from services.transcripts.add import add_transcript
-from services.db.ids import valid_uuid
 from services.units.add import check_unit_text, normalize_code
 
 router = APIRouter()
@@ -43,10 +43,13 @@ async def add_new_segment(transcript_id: str, body: SegmentIn, student: CurrentS
     if not 0 <= body.seq < settings.MAX_SEGMENTS:
         return JSONResponse({"error": f"seq must be between 0 and {settings.MAX_SEGMENTS - 1}"}, status_code=400)
 
-    # 2. Check ownership, register the segment and sign its upload under the same transcript lock.
-    if not valid_uuid(transcript_id):
+    # 2. Check ownership, lecture closure and retry identity in one transaction. The upload is signed inside it too.
+    try:
+        transcript_id = str(UUID(transcript_id))
+    except ValueError:
         return JSONResponse({"error": "Transcript not found"}, status_code=404)
-    job = await run_in_threadpool(register_segment, transcript_id, body.seq, suffix, student.id)
+    status, job = await run_in_threadpool(register_segment, transcript_id, body.seq, suffix, student.id)
     if job is None:
-        return JSONResponse({"error": "Transcript not found"}, status_code=404)
-    return job
+        error = "Transcript not found" if status == 404 else "Segment is outside the declared lecture"
+        return JSONResponse({"error": error}, status_code=status)
+    return {"job_id": job["id"], "status": job["status"], "upload": job["upload"]}
