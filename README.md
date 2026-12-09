@@ -1,51 +1,21 @@
 # Rin
 
-> Internal code name: Bright Star
+**BSc Computer Science final-year project proposal**
 
-Rin is an AI tool for university students that helps them study while they code. It looks at past exam papers and flags the topics and question patterns that tend to repeat or seem likely to be tested, so students know where to spend their time.
+Rin is a study companion for university students. This project uses its audio pipeline to investigate noise-robust, CPU-only transcription for study recordings.
 
-Rin is a study companion. It is not an exam-time tool, and it is meant to support preparation, not to be used during an exam.
+Background noise and long pauses can make a speech recognizer insert or repeat words, while aggressive speech detection can drop quiet speech. The project will compare Rin’s WebRTC voice activity detector with a lightweight alternative such as Silero VAD. Both variants will use the same local Whisper model and CPU budget.
 
-## What Rin does
+The [transcription pilot](docs/transcription-accuracy.md) found 46.8% word error rate on a quiet AMI meeting excerpt and 238.7% on a noisy version of the same excerpt. The noisy run inserted 93 words against a 62-word reference. The proposed benchmark will test whether changing the detector reduces insertions across held-out recordings while preserving quiet speech and keeping processing time practical.
 
-- Reads past exam papers.
-- Flags topics that tend to repeat.
-- Flags question patterns that repeat or seem likely to be tested.
-- Fits into the way students already work: studying while they code.
+## Project documentation
 
-## Closed source, built in public
+- [Final-year project proposal](docs/final-year-project.md) covers the research question, datasets, evaluation method, and deliverables.
+- [Transcription accuracy pilot](docs/transcription-accuracy.md) records the initial Vosk and Whisper comparison.
+- [Backend API](python-backend/API.md) and [glossary](GLOSSARY.md) document the existing Rin application.
 
-The Rin codebase is proprietary and closed source. The journey is built in public.
+The [audio chunker](python-backend/services/audio/chunking.py) in the FastAPI backend handles noise reduction and speech segmentation. The current application uses local Vosk transcription. The Whisper-based detector comparison is planned.
 
-This repository is private and holds the work in progress:
+## Rights
 
-- `python-backend/`: the Python (FastAPI) backend service
-- `android-client/`: the Kotlin mobile proof of concept (just started)
-
-## Tech stack
-
-A high-level view of the documented stack:
-
-| Layer | Technology |
-| --- | --- |
-| Web frontend | SvelteKit (TypeScript) |
-| Backend | Python (FastAPI), a separate service for AI logic |
-| Database | Postgres with pgvector, for past papers and student memory |
-
-Still exploring (nothing is committed yet):
-
-- A mobile proof of concept using Kotlin
-- Offline audio processing using Vosk
-
-## Repository layout
-
-```
-.
-├── README.md
-├── python-backend/     FastAPI backend service
-└── android-client/     Kotlin mobile proof of concept
-```
-
-## License
-
-The code is proprietary. All rights reserved.
+All rights reserved for Rin’s code. Third-party datasets and dependencies retain their own licenses.
