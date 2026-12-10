@@ -2,46 +2,33 @@
 
 > Internal code name: Bright Star
 
-Rin is an AI tool for university students that helps them study while they code. It looks at past exam papers and flags the topics and question patterns that tend to repeat or seem likely to be tested, so students know where to spend their time.
+Rin is an Android study app for university exam preparation. Its goal is to help students find the lecture explanation behind a past exam question by bringing past papers, recurring topics, and the lecturer's worked examples together within the same unit.
 
-Rin is a study companion. It is not an exam-time tool, and it is meant to support preparation, not to be used during an exam.
+## Project scope
 
-## What Rin does
+- Analyse approved past papers by unit and show which topics appeared across the uploaded papers.
+- Turn permitted lecture recordings into study notes that preserve explanations and worked examples.
+- Let students open a past-paper question and find a relevant lecture note from the same unit.
+- Prototype local audio sharing so a student near the lecturer can send a clearer recording directly to another Android phone.
 
-- Reads past exam papers.
-- Flags topics that tend to repeat.
-- Flags question patterns that repeat or seem likely to be tested.
-- Fits into the way students already work: studying while they code.
-
-## Closed source, built in public
-
-The Rin codebase is proprietary and closed source. The journey is built in public.
-
-This repository is private and holds the work in progress:
-
-- `python-backend/`: the Python (FastAPI) backend service
-- [`android-client/`](android-client/README.md): the Android library and lecture recorder (Kotlin / Jetpack Compose)
+The product document covers what is implemented, what still needs integration, and the Phase 1 presentation. [Full project scope](PRODUCT.md)
 
 ## Tech stack
 
-A high-level view of the documented stack:
-
 | Layer | Technology |
 | --- | --- |
-| Web frontend | SvelteKit (TypeScript) |
-| Backend | Python (FastAPI), a separate service for AI logic |
-| Database | Postgres with pgvector, for past papers and student memory |
+| Android app | Kotlin and Jetpack Compose |
+| Backend | Python and FastAPI, with workers for papers, transcription, and notes |
+| Database | PostgreSQL with pgvector |
 
 The Android recorder saves audio locally first. Rin's hosted workers use Vosk to transcribe uploaded segments.
 
-## Repository layout
+## Documentation
 
-```
-.
-├── README.md
-├── python-backend/     FastAPI backend service
-└── android-client/     Android library and lecture recorder
-```
+- Android setup and recording workflow. [Android README](android-client/README.md)
+- Android interface design. [Design guide](DESIGN.md)
+- Backend endpoints and processing behaviour. [API reference](python-backend/API.md)
+- Terms used in the project. [Glossary](GLOSSARY.md)
 
 ## License
 

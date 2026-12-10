@@ -24,7 +24,7 @@ colors:
 
 ## Overview
 
-Rin is a document library, not a dashboard. Quiet.md is the visual reference: courses are folders with pages inside, and lectures are documents. This system covers the Android phone app only.
+Rin uses an Android document library for lecture capture and exam revision. Quiet.md is the visual reference for course folders and readable lecture pages. For the planned past-paper workflow, keep the question and the related lecture material within the same unit. [Product scope](PRODUCT.md)
 
 ## Colors
 

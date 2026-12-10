@@ -1,6 +1,6 @@
 # Rin for Android
 
-The Android app is a Kotlin/Jetpack Compose library and foreground lecture recorder. It uses the existing [Rin API](../python-backend/API.md); no desktop or server changes are required.
+The Android app currently provides a course library, a foreground lecture recorder, and a reader for processed notes and transcripts. The planned revision workflow adds past papers, topic browsing, links to relevant lecture notes, and a two-phone audio sharing prototype. [Product scope](../PRODUCT.md) · [Rin API](../python-backend/API.md)
 
 ## Build and install
 
