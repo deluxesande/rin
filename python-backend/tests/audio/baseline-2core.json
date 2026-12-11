@@ -1,0 +1,96 @@
+{
+  "model": "offline Vosk",
+  "runs_per_case": 1,
+  "peak_python_rss_kib": 405376,
+  "max_ffmpeg_child_rss_kib": 405376,
+  "cases": [
+    {
+      "audio": "quiet-10m.m4a",
+      "runs": [
+        {
+          "duration_ms": 600000,
+          "chunks": 20,
+          "speech_ms": 527070,
+          "output_bytes": 1458876,
+          "chunk_seconds": 3.8228,
+          "ffmpeg_pass_seconds": [
+            0.6707,
+            2.8954
+          ],
+          "encode_seconds": 7.9884,
+          "transcribe_seconds": 109.5449,
+          "total_seconds": 121.356,
+          "cpu_seconds": 130.0254,
+          "cpu_cores_used": 1.07,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.4941
+        }
+      ],
+      "median_seconds": 121.356
+    },
+    {
+      "audio": "noisy-10m.m4a",
+      "runs": [
+        {
+          "duration_ms": 600000,
+          "chunks": 17,
+          "speech_ms": 445260,
+          "output_bytes": 1283006,
+          "chunk_seconds": 2.5558,
+          "ffmpeg_pass_seconds": [
+            0.4464,
+            1.9638
+          ],
+          "encode_seconds": 5.2602,
+          "transcribe_seconds": 93.4611,
+          "total_seconds": 101.277,
+          "cpu_seconds": 107.5756,
+          "cpu_cores_used": 1.06,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.7617
+        }
+      ],
+      "median_seconds": 101.277
+    },
+    {
+      "audio": "noisy-30m.m4a",
+      "runs": [
+        {
+          "duration_ms": 1790000,
+          "chunks": 62,
+          "speech_ms": 1579370,
+          "output_bytes": 4625147,
+          "chunk_seconds": 7.0961,
+          "ffmpeg_pass_seconds": [
+            1.2219,
+            5.4244
+          ],
+          "encode_seconds": 18.7555,
+          "transcribe_seconds": 356.4645,
+          "total_seconds": 382.3161,
+          "cpu_seconds": 404.1055,
+          "cpu_cores_used": 1.06,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.6562
+        }
+      ],
+      "median_seconds": 382.3161
+    }
+  ],
+  "conditions": {
+    "cpu_affinity": "2 cores (taskset -c 0,1)",
+    "ram_limit": "not enforced; host has 14 GiB",
+    "scope": "local audio pipeline only; excludes MinIO, DB and queue wait",
+    "runs_per_case": 1,
+    "revision": "900544e2f0d8e03ce20ccd2d7770e487a77cc9b1",
+    "ami_source": "FluidInference/ami-corpus-mirror (original AMI CC BY 4.0)",
+    "musan_source": "bilguun/musan-noise (MUSAN CC BY 4.0; selected file public domain)",
+    "noise_mix": "amix weights=1 0.01, repeated 300s background noise"
+  },
+  "source_sha256": {
+    "ami/ES2004a.Mix-Headset.wav": "3e2560b19bee6952c7c7ce041b0f1ea8a7ea9468044c4eea79d2a2c67e24ab0f",
+    "ami/ES2004b.Mix-Headset.wav": "ad0cf07c42b1694ccf7bea8f1a37348d9cfab194787abc7d050b29ba56e365c8",
+    "ami/ami_public_manual_1.6.2.zip": "56e29112cd89cfba76fbf8f10215eb245cc89b0d3d27355ba14b406a7ea7776c",
+    "musan/noise-free-sound-0842.wav": "41d47360db987e500ba83b4f62ac5da9d97ed692ab55ab85e20d8fdbd751a79c"
+  }
+}

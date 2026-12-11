@@ -1,0 +1,98 @@
+{
+  "backend": "whisper",
+  "upload_seconds": 0,
+  "recognition_seconds": 120,
+  "threads": 2,
+  "model": "ggml-tiny.en-q5_1.bin",
+  "model_sha256": "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
+  "whisper_cli_startup_included": true,
+  "vosk_preloaded": false,
+  "queue_replay_is_simulated": true,
+  "queue_replay_assumes_contention_free_service_times": true,
+  "upload_network_and_database_costs_included": false,
+  "complete": true,
+  "cases": [
+    {
+      "audio": "quiet-10m.m4a",
+      "runs": [
+        {
+          "audio": "quiet-10m.m4a",
+          "duration_ms": 600000,
+          "segments": [
+            {
+              "offset_ms": 0,
+              "duration_ms": 600000,
+              "storage_chunks": 21,
+              "recognition_windows": 5,
+              "speech_ms": 530850,
+              "pipeline_seconds": 84.7857,
+              "transcribe_seconds": 76.1881
+            }
+          ],
+          "total_pipeline_seconds": 84.7857,
+          "cpu_seconds": 164.1007,
+          "source_decode_seconds": 0.5458,
+          "failed_transcripts": 0,
+          "queue_replays": [
+            {
+              "workers": 1,
+              "first_result_seconds": 684.786,
+              "post_recording_wait_seconds": 84.786,
+              "max_audio_queue_seconds": 0.0
+            },
+            {
+              "workers": 2,
+              "first_result_seconds": 684.786,
+              "post_recording_wait_seconds": 84.786,
+              "max_audio_queue_seconds": 0.0
+            }
+          ],
+          "word_error_rate": 0.3372
+        }
+      ],
+      "median_seconds": 84.7857
+    },
+    {
+      "audio": "noisy-10m.m4a",
+      "runs": [
+        {
+          "audio": "noisy-10m.m4a",
+          "duration_ms": 600000,
+          "segments": [
+            {
+              "offset_ms": 0,
+              "duration_ms": 600000,
+              "storage_chunks": 17,
+              "recognition_windows": 4,
+              "speech_ms": 444810,
+              "pipeline_seconds": 81.4525,
+              "transcribe_seconds": 74.0135
+            }
+          ],
+          "total_pipeline_seconds": 81.4525,
+          "cpu_seconds": 146.955,
+          "source_decode_seconds": 0.4098,
+          "failed_transcripts": 0,
+          "queue_replays": [
+            {
+              "workers": 1,
+              "first_result_seconds": 681.452,
+              "post_recording_wait_seconds": 81.452,
+              "max_audio_queue_seconds": 0.0
+            },
+            {
+              "workers": 2,
+              "first_result_seconds": 681.452,
+              "post_recording_wait_seconds": 81.452,
+              "max_audio_queue_seconds": 0.0
+            }
+          ],
+          "word_error_rate": 0.682
+        }
+      ],
+      "median_seconds": 81.4525
+    }
+  ],
+  "peak_python_rss_kib": 118744,
+  "max_child_rss_kib": 252664
+}
