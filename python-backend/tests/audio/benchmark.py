@@ -15,6 +15,7 @@ from pathlib import Path
 from services.ai.transcription import check_config, transcribe_all
 from services.audio import chunking
 from services.audio.encoding import encode_all
+from tests.benchmark_events import emit, phase
 
 
 def word_error_rate(reference: str, hypothesis: str) -> float:
@@ -84,13 +85,16 @@ def measure(audio: Path, reference: str | None) -> dict:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             start = time.perf_counter()
-            chunks, duration_ms = chunking.chunk_audio(audio)
+            with phase("Chunk and clean"):
+                chunks, duration_ms = chunking.chunk_audio(audio)
             chunk_seconds = time.perf_counter() - start
             start = time.perf_counter()
-            files = encode_all([chunk.audio for chunk in chunks], Path(tmp))
+            with phase("Encode Opus"):
+                files = encode_all([chunk.audio for chunk in chunks], Path(tmp))
             encode_seconds = time.perf_counter() - start
             start = time.perf_counter()
-            texts = transcribe_all([chunk.audio for chunk in chunks])
+            with phase("Transcribe (Vosk)"):
+                texts = transcribe_all([chunk.audio for chunk in chunks])
             transcribe_seconds = time.perf_counter() - start
             output_bytes = sum(file.stat().st_size for file in files)
     finally:
@@ -116,11 +120,12 @@ def measure(audio: Path, reference: str | None) -> dict:
         "failed_transcripts": sum(text is None for text in texts),
     }
     if reference is not None:
-        result["word_error_rate"] = round(word_error_rate(reference, " ".join(t or "" for t in texts)), 4)
+        with phase("Score transcript"):
+            result["word_error_rate"] = round(word_error_rate(reference, " ".join(t or "" for t in texts)), 4)
     return result
 
 
-def main() -> None:
+def main(label: str = "Vosk baseline") -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--manifest", type=Path, help="JSON array of {audio, reference?} paths, relative to manifest")
@@ -134,11 +139,14 @@ def main() -> None:
     if args.audio and not args.audio.is_file():
         parser.error(f"Recording not found: {args.audio}")
 
-    check_config()  # model initialization is excluded from per-segment latency
+    emit("progress", label=label)
+    with phase("Load Vosk model"):  # Excluded from per-segment latency.
+        check_config()
     results = []
-    for audio, reference in cases:
+    for case, (audio, reference) in enumerate(cases, 1):
         runs = []
         for run in range(args.runs):
+            emit("progress", label=f"{label} · case {case}/{len(cases)} · run {run + 1}/{args.runs}")
             runs.append(measure(audio, reference))
             print(f"{audio.name}: run {run + 1}/{args.runs}: {runs[-1]['total_seconds']} s", flush=True)
             if args.output:
