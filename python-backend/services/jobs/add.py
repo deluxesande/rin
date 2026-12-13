@@ -6,25 +6,32 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from services.db.engine import connection
 from services.db.models import Chunk, Job, Transcript
 from services.storage.keys import upload_key
+from services.storage.s3 import presign_upload
+
+
+def add_segment(transcript_id: str, seq: int, suffix: str) -> dict:
+    with connection() as db:
+        return insert_segment(db, transcript_id, seq, suffix)
 
 
 def register_segment(transcript_id: str, seq: int, suffix: str, student_id: str) -> tuple[int, dict | None]:
     with connection() as db:
-        # Serialize admission with finish without blocking foreign-key checks on the lecture.
+        # Serialize admission with finish and delete. Key-share keeps foreign-key checks on the lecture unblocked,
+        # and a delete's FOR UPDATE still waits for, or is refused by, this lock.
         lecture = db.execute(select(Transcript.finished_at, Transcript.expected_segments).where(
             Transcript.id == transcript_id, Transcript.student_id == student_id,
         ).with_for_update(key_share=True)).first()
         if lecture is None:
             return 404, None
         if lecture.finished_at is not None and (lecture.expected_segments is None or seq >= lecture.expected_segments):
-            existing = get_segment(db, transcript_id, seq)
-            return (200, existing) if existing is not None else (409, None)
-        return 200, insert_segment(db, transcript_id, seq, suffix)
-
-
-def add_segment(transcript_id: str, seq: int, suffix: str) -> dict:
-    with connection() as db:
-        return insert_segment(db, transcript_id, seq, suffix)
+            job = get_segment(db, transcript_id, seq)
+            if job is None:
+                return 409, None
+        else:
+            job = insert_segment(db, transcript_id, seq, suffix)
+        # Signing is local and happens under the lock: a delete that waits for it must see every upload policy handed out.
+        upload = presign_upload(job["object_key"]) if job["status"] == "uploading" else None
+        return 200, {**job, "upload": upload}
 
 
 def insert_segment(db: Connection, transcript_id: str, seq: int, suffix: str) -> dict:

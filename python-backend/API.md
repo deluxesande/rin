@@ -51,25 +51,84 @@ If any step fails, the job becomes `failed` and the original stays in storage un
 
 ---
 
+## Corrections
+
+Each student has one personal spelling-correction dictionary, applied to their own transcripts and notes only (not shared units, other students, or past papers). A correction is applied at **read time**: adding one instantly fixes every past lecture and note it matches, and stored text is never rewritten. Deleting a correction instantly stops that fix on the next read, including for lectures where it previously applied.
+
+### Matching rules (deterministic, no ML)
+
+A correction's `wrong` text matches an occurrence in served text when, after case-folding and whitespace/punctuation normalization, they are:
+
+1. **Exactly equal**, case-insensitively. Always applies, at any length: this is exactly what the student highlighted.
+2. **The same word in the other number form** (singular↔plural), using a small suffix ruleset (`-s`/`-es`/`-ies`). Pluralizing `wrong` (so its plural occurrence is also caught) applies from 4 characters up; singularizing `wrong` (so its singular occurrence is also caught) needs 7+ characters — stripping a plural suffix tends to land on a shorter, more generic root word (e.g. "childs" → "child") that's more likely to appear elsewhere unrelated. `right` is pluralized/singularized the same way the match was found, so number agreement is kept ("eigenvalues" → "eigenvectors", not "eigenvector").
+3. **The same phrase once spacing, hyphens and punctuation are removed**, so "data base", "data-base" and "database" all match each other. The same number rule from (2) applies to the whole phrase, treated as one long word.
+4. **One character different** (inserted, deleted or substituted) from `wrong`, for a single word of 6+ characters only, at its exact form (not its plural sibling). Shorter words are skipped: common short words have too many close neighbours for a one-edit match to stay safe.
+
+Matching is case-insensitive; the replacement keeps the matched text's capitalization style (ALL-CAPS, Capitalized, or as typed) rather than always using `right` verbatim.
+
+New notes also get the dictionary passed into the generation prompt as a spelling preference, so freshly generated text is more likely to use the right spelling directly; this is in addition to, not instead of, the read-time matching above.
+
+### `GET /corrections`
+
+**Response `200`:** every correction for the caller, sorted by normalized `wrong` text: `[{"id": "...", "wrong": "recieve", "right": "receive", "created_at": "..."}, ...]`.
+
+### `POST /corrections`
+
+Add or update a correction. **Upsert by `wrong` text** (case/whitespace-normalized): resubmitting the same `wrong` updates `right` on the existing row (same `id` and `created_at`) instead of creating a duplicate.
+
+**Body (JSON):** `{"wrong": "recieve", "right": "receive"}`. Both 1-100 characters.
+
+**Checks:** empty (after trimming) or over-length fields, NUL characters, or `wrong` and `right` normalizing to the same text all give `400 {"error": "..."}`.
+
+**Response `200`:** the stored correction: `{"id": "...", "wrong": "recieve", "right": "receive", "created_at": "..."}`.
+
+### `DELETE /corrections/{correction_id}`
+
+**Response `204`** if the caller owned that correction (now deleted); `404` if it doesn't exist or belongs to another student.
+
+---
+
 ## Units
 
 ### `POST /units`
 
-Add a course unit. Every transcript must belong to one.
+Add a course unit, personal to the authenticated student. Every transcript must belong to one.
+
+Units are not shared: two students can each have their own unit with the exact same code (e.g. both `"INBOX"`), completely independently. A unit's `id` in every request and response is always the student's own code string, never an internal identifier.
 
 **Body (JSON):** `{"id": "CSC 2101", "name": "Data Structures"}`. `id` is the unit code.
 
-**Checks, in order:** the code (after normalizing to upper case and single spaces) must be 1-20 characters, else `400 {"error": "Unit code must be 1-20 characters"}`; the name (trimmed) 1-200 characters, else `400`. A code that already exists gives `409 {"error": "That unit code already exists"}`; the database decides, so two simultaneous requests can't both create it.
+**Checks, in order:** the code (after normalizing to upper case and single spaces) must be 1-20 characters, else `400 {"error": "Unit code must be 1-20 characters"}`; the name (trimmed) 1-200 characters, else `400`. A code this student already has gives `409 {"error": "You already have a unit with that code"}`; the database decides per student, so two simultaneous requests can't both create it, but another student can freely use the same code.
 
 **Response `201`:** the stored unit, normalized: `{"id": "CSC 2101", "name": "Data Structures"}`.
 
 ### `GET /units`
 
-**Response `200`:** every unit, sorted by code: `[{"id": "BIO 1001", "name": "Biology"}, ...]`. Not paginated yet (marked `# Shortcut:`).
+**Response `200`:** only the caller's own units, sorted by code: `[{"id": "BIO 1001", "name": "Biology"}, ...]`. Not paginated yet (marked `# Shortcut:`).
+
+### `DELETE /units/{unit_id}`
+
+Deletes a unit the caller owns, and everything under it: its transcripts (through the same bulk-delete path as `POST /transcripts/bulk-delete`, including asynchronous storage cleanup), topics, papers, questions and topic stats.
+
+**Response `204`:** deleted. **`404`**: not this student's unit (unknown code, or someone else's — indistinguishable). **`409`**: a transcript in this unit is busy (a job still processing); nothing was deleted, retry later.
+
+---
+
+## Personal units (how every unit_id works)
+
+Every endpoint below that takes a `unit_id` — `POST /transcripts`, `GET`/`POST /papers`, `GET /topics`, `POST /ask` — resolves that code against the **authenticated caller's own units only**. A code that doesn't exist, or exists but belongs to another student, is **`404`** in both cases: the response never reveals whether someone else has a unit with that code. `GET /topics/{topic_id}` enforces the same rule by its unit's owner, since a topic id alone doesn't carry an explicit unit_id in the request.
 
 ---
 
 ## Transcripts (lectures)
+
+### `POST /transcripts/bulk-delete`
+
+Send `{ "transcript_ids": ["<uuid>", "..."] }` with 1–100 IDs. Authentication is required. `204 No Content` means all matching transcripts owned by the student were deleted, including associated notes, hints, jobs and chunk rows. Missing, already-deleted, duplicate and foreign IDs do not change the response. Shared courses and other students’ data are not deleted.
+
+`409` means the batch was not applied because one of the owned transcripts is busy; keep local files and retry later. Invalid IDs and out-of-range batches return `422`. Clients should only delete local files once every batch is accepted.
+
+Audio cleanup runs asynchronously and retries on storage failures. Where an upload was registered, cleanup waits for signed upload policies to expire (currently 15 minutes plus one minute of grace).
 
 ### `GET /transcripts`
 

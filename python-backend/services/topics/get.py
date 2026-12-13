@@ -2,10 +2,15 @@ from sqlalchemy import func, select
 
 from services.db.engine import connection
 from services.db.ids import valid_uuid
-from services.db.models import Question, Topic, TopicStats
+from services.db.models import CourseUnit, Question, Topic, TopicStats
+from services.units.get import resolve_unit
 
 
-def get_topics(unit_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
+def get_topics(unit_code: str, student_id: str, limit: int = 50, offset: int = 0) -> list[dict] | None:
+    # None when this student has no such unit (unknown code, or someone else's)
+    unit_id = resolve_unit(unit_code, student_id)
+    if unit_id is None:
+        return None
     counts = select(Question.topic_id, func.count().label("n")).where(
         Question.unit_id == unit_id,
     ).group_by(Question.topic_id).subquery()
@@ -22,12 +27,14 @@ def get_topics(unit_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def get_topic(topic_id: str, limit: int = 50, offset: int = 0) -> dict | None:
+def get_topic(topic_id: str, student_id: str, limit: int = 50, offset: int = 0) -> dict | None:
     if not valid_uuid(topic_id):
         return None
     with connection() as db:
-        topic = db.execute(select(Topic.id, Topic.unit_id, Topic.name, Topic.description)
-                           .where(Topic.id == topic_id)).mappings().first()
+        # unit_id in the response is the student's own code (external contract), not the internal id
+        topic = db.execute(select(Topic.id, CourseUnit.code.label("unit_id"), Topic.name, Topic.description)
+                           .join(CourseUnit, CourseUnit.id == Topic.unit_id)
+                           .where(Topic.id == topic_id, CourseUnit.owner_id == student_id)).mappings().first()
         if topic is None:
             return None
         questions = db.execute(select(
