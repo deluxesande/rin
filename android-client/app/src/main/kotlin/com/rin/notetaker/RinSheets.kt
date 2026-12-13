@@ -116,15 +116,17 @@ internal fun RinActionSheet(title: String, subtitle: String?, actions: List<Shee
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (subtitle != null) Text(subtitle, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
         Spacer(Modifier.height(14.dp))
-        actions.forEach { action ->
-            val tone = if (action.destructive) colors.error else colors.onSurface
-            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).graphicsLayer { alpha = if (action.enabled) 1f else .4f }
-                .clip(RoundedCornerShape(16.dp)).clickable(enabled = action.enabled, role = Role.Button) { action.onClick(closeThen) }
-                .padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(if (action.destructive) colors.error.copy(alpha = .1f) else colors.surfaceContainer),
-                    contentAlignment = Alignment.Center) { Glyph(action.icon, tint = tone, size = 22.dp) }
-                Spacer(Modifier.width(16.dp))
-                Text(action.label, color = tone, style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            actions.forEach { action ->
+                val tone = if (action.destructive) colors.error else colors.onSurface
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).graphicsLayer { alpha = if (action.enabled) 1f else .4f }
+                    .clip(RoundedCornerShape(16.dp)).clickable(enabled = action.enabled, role = Role.Button) { action.onClick(closeThen) }
+                    .padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(if (action.destructive) colors.error.copy(alpha = .1f) else colors.surfaceContainer),
+                        contentAlignment = Alignment.Center) { Glyph(action.icon, tint = tone, size = 22.dp) }
+                    Spacer(Modifier.width(16.dp))
+                    Text(action.label, color = tone, style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }

@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     }
     internal var uploadingLectureId by mutableStateOf<String?>(null)
         private set
+    private val failedUploads = androidx.compose.runtime.mutableStateMapOf<String, String>()
     internal var busy by mutableStateOf("")
         private set
     // One-time microphone choice. null means the tester has not picked yet, so the first recording asks.
@@ -478,24 +479,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    internal fun uploadCourses(lecture: Lecture): List<Course> {
+        if (lecture.submitted || !visible(lecture) || shortRecording?.id == lecture.id) return emptyList()
+        val courses = account?.courses ?: return emptyList()
+        return when (lecture.unit) {
+            "" -> courses
+            INBOX -> listOf(Course(INBOX, "Inbox"))
+            else -> listOf(courses.firstOrNull { it.id == lecture.unit } ?: Course(lecture.unit, lecture.unit))
+        }
+    }
+
+    internal fun failedUploadCourse(lecture: Lecture): String? = failedUploads[lecture.id]
+
     internal fun sendRecording(lecture: Lecture, course: String) = task("Uploading") {
+        val current = lectures.firstOrNull { it.id == lecture.id && !it.submitted } ?: return@task
+        if (shortRecording?.id == lecture.id) return@task
         uploadingLectureId = lecture.id
         val client = api ?: error("Sign in to send the recording.")
         val owner = owner()
-        require(lecture.owner.isBlank() || lecture.owner == owner) { "Sign in to the original account and server to send this recording." }
-        require(lecture.unit.isBlank() || lecture.unit == course) { "This recording already belongs to a different course." }
-        var updated = lecture.copy(owner = owner, unit = course)
-        withContext(Dispatchers.IO) {
-            store.save(updated)
-            if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
-            if (updated.remoteId.isBlank()) {
-                updated = updated.copy(remoteId = client.createLecture(course))
+        require(current.owner.isBlank() || current.owner == owner) { "Sign in to the original account and server to send this recording." }
+        require(current.unit.isBlank() || current.unit == course) { "This recording already belongs to a different course." }
+        var updated = current.copy(owner = owner, unit = course)
+        try {
+            withContext(Dispatchers.IO) {
+                store.save(updated)
+                if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
+                if (updated.remoteId.isBlank()) {
+                    updated = updated.copy(remoteId = client.createLecture(course))
+                    store.save(updated)
+                }
+                client.sendLecture(updated.remoteId, store.audio(updated.id))
+                updated = updated.copy(submitted = true)
                 store.save(updated)
             }
-            client.sendLecture(updated.remoteId, store.audio(updated.id))
-            updated = updated.copy(submitted = true)
-            store.save(updated)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            failedUploads[lecture.id] = course
+            throw error
         }
+        failedUploads.remove(lecture.id)
         if (course == INBOX) account = account?.let { user -> if (user.courses.any { it.id == INBOX }) user else user.copy(courses = user.courses + Course(INBOX, "Inbox")) }
         message = "Upload accepted. Rin is processing the lecture."
         watch(updated)
@@ -513,8 +536,14 @@ class MainActivity : ComponentActivity() {
         val client = api ?: return@task
         val result = content[lecture.id] ?: return@task
         if (lecture.owner != owner() || !result.canRetryNotes) return@task
-        withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        // Show processing as soon as the request starts, without dropping an already completed transcript.
         content = content + (lecture.id to result.copy(status = "queued", canRetryNotes = false))
+        try {
+            withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        } catch (error: Exception) {
+            content = content + (lecture.id to result)
+            throw error
+        }
         watch(lecture)
     }
 

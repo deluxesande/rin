@@ -1,6 +1,7 @@
 package com.rin.notetaker
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -42,12 +43,15 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -58,13 +62,18 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -388,7 +397,10 @@ internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier
     val breath by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(1500, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
     val ripple by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "Ripple")
     val glow = palette.body
-    Canvas(modifier.size(112.dp).semantics { contentDescription = if (uploading) "Uploading" else "Processing" }) {
+    Canvas(modifier.size(112.dp).semantics {
+        liveRegion = LiveRegionMode.Polite
+        contentDescription = if (uploading) "Uploading recording" else "Processing recording"
+    }) {
         val c = center
         val r = (22f + 4f * breath).dp.toPx()
         drawCircle(Brush.radialGradient(0f to glow.copy(alpha = .38f), 1f to Color.Transparent, center = c, radius = r * 2.4f), r * 2.4f, c)
@@ -396,6 +408,51 @@ internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier
         val lit = Offset(c.x - .3f * r, c.y - .34f * r)
         drawCircle(Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
             1f to palette.edge, center = lit, radius = 1.5f * r), r, c)
+    }
+}
+
+// The diagonals share a slope; the fold stays visibly detached even after it settles.
+private val retryPaper = PathParser().parsePathString("M13 7.5H6Q4 7.5 4 9.5V26Q4 28 6 28H21Q23 28 23 26V17.5Z").toPath()
+private val retryFold = PathParser().parsePathString("M15.6 4.9H24.1Q25.6 4.9 25.6 6.4V14.9Z").toPath()
+
+@Composable
+internal fun RinProcessingFailure(label: String, retry: (() -> Unit)?, enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    if (retry == null) {
+        Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Glyph("warning", tint = colors.error, size = 20.dp)
+            Text(label, color = colors.error, style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+    val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val arrival = remember(label) { Animatable(0f) }
+    LaunchedEffect(arrival) {
+        if (motionScale?.scaleFactor == 0f) arrival.snapTo(1f)
+        else arrival.animateTo(1f, tween(220, easing = CubicBezierEasing(.23f, 1f, .32f, 1f)))
+    }
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
+        .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Try again", onClick = retry)
+        .semantics {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = "Try again"
+            stateDescription = label
+        }, contentAlignment = Alignment.Center) {
+        val foldInk = if (enabled) colors.error else colors.onSurfaceVariant.copy(alpha = .55f)
+        val paperInk = androidx.compose.ui.graphics.lerp(foldInk, colors.onSurfaceVariant, .27f)
+        Canvas(Modifier.size(34.dp)) {
+            scale(size.width / 32f, pivot = Offset.Zero) {
+                val outline = Stroke(1.65f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                drawPath(retryPaper, paperInk, style = outline)
+                val peel = if (motionScale?.scaleFactor == 0f) 0f else 1f - arrival.value
+                translate(2f * peel, -2.5f * peel) {
+                    rotate(12f * peel, pivot = Offset(18f, 6f)) {
+                        drawPath(retryFold, foldInk, style = outline)
+                    }
+                }
+            }
+        }
     }
 }
 

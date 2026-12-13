@@ -94,6 +94,7 @@ private val pageShape = RoundedCornerShape(12.dp)
 
 internal sealed interface RinMenu {
     data class ForLecture(val lecture: Lecture) : RinMenu
+    data class SendLecture(val lecture: Lecture) : RinMenu
     data class ForFolder(val course: Course) : RinMenu
     data class MoveLecture(val lecture: Lecture) : RinMenu
     data class ConfirmDeleteFolder(val course: Course) : RinMenu
@@ -121,6 +122,7 @@ internal fun RinScreen(app: MainActivity) {
         val selected = app.lectures.firstOrNull { it.id == app.selected && app.visible(it) }
         val recording = app.recordingSince
         val newNote = app.newNote
+        val newLecture = (newNote as? NewNoteSession.Saved)?.let { note -> app.lectures.firstOrNull { it.id == note.lectureId } }
         var listView by rememberSaveable { mutableStateOf(false) }
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var activityOpen by rememberSaveable { mutableStateOf(false) }
@@ -163,7 +165,7 @@ internal fun RinScreen(app: MainActivity) {
                     activityOpen -> "Activity"
                     else -> app.currentCourse?.name.orEmpty()
                 }, if (subpage && recording == null) back else null) {
-                    if (newNote == null && recording == null && moving == null && !app.accountOpen) {
+                    if (recording == null && moving == null && !app.accountOpen) {
                         val target = if (selected != null) RinMenu.ForLecture(selected) else if (!activityOpen) app.currentCourse?.let { RinMenu.ForFolder(it) } else null
                         if (target != null) RinIconButton("more", "More actions", { menu = target })
                     }
@@ -189,7 +191,9 @@ internal fun RinScreen(app: MainActivity) {
             },
         ) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
-                if (app.busy.isNotBlank()) RinProgress()
+                val workId = newLecture?.id ?: selected?.id
+                if (app.busy.isNotBlank() && !(workId != null &&
+                        (app.uploadingLectureId == workId || app.busy == "Retrying notes"))) RinProgress()
                 Box(Modifier.fillMaxSize()) {
                     if (newNote != null) {
                         NewNoteContent(app, newNote)
@@ -242,6 +246,11 @@ private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
         .semantics { paneTitle = "New note" }) {
         LectureHeading(title ?: "New note", lecture?.let(::date) ?: startedDate, folder, placeholder = title == null)
         Spacer(Modifier.height(16.dp))
+        val work = lecture?.let { lectureWork(app, it, result) }
+        if (lecture != null && work != null) {
+            LectureStatus(app, lecture, work)
+            if (body != null || transcript != null) Spacer(Modifier.height(12.dp))
+        }
         if (body != null && transcript != null) {
             RinTabs(listOf("Notes", "Transcript"), if (showNotes) 0 else 1, { showNotes = it == 0 })
             Spacer(Modifier.height(12.dp))
@@ -256,16 +265,13 @@ private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
             }) {
                 Text(transcript, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
             }
-        } else {
+        } else if (work == null) {
             val placeholder = when {
                 note == NewNoteSession.Recording -> "Recording audio…"
                 note == NewNoteSession.Discarded -> "Recording discarded."
                 lecture == null -> "The recording wasn’t saved."
                 app.shortRecording?.id == lecture.id -> "Choose whether to save this short recording."
-                app.uploadingLectureId == lecture.id -> "Uploading recording…"
-                result?.status == "failed" -> "Processing failed. The recording is saved on this device."
                 result?.status == "done" -> "Processing finished. No notes are available."
-                lecture.submitted -> "Rin is processing this recording…"
                 else -> "Recording saved on this device. No notes yet."
             }
             Text(placeholder, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -293,15 +299,30 @@ private fun MicReadout(app: MainActivity, modifier: Modifier) {
 private fun RinMenus(app: MainActivity, menu: RinMenu?, setMenu: (RinMenu?) -> Unit) {
     val done = { setMenu(null); app.showToast(ToastKind.Success) }
     when (menu) {
-        is RinMenu.ForLecture -> RinActionSheet(title(menu.lecture, app.libraryContent[menu.lecture.id]), date(menu.lecture), listOf(
-            SheetAction("move", "Move to folder") { next -> next { setMenu(RinMenu.MoveLecture(menu.lecture)) } },
-            SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameLecture(menu.lecture)) } },
-            SheetAction("share", "Share") { next -> next { done() } },
-            SheetAction("trash", "Delete", destructive = true, enabled = app.busy.isBlank()) { next -> next {
-                if (menu.lecture.remoteId.isNotBlank()) setMenu(RinMenu.ConfirmDeleteLecture(menu.lecture))
-                else { setMenu(null); app.deleteLecture(menu.lecture) }
-            } },
-        )) { setMenu(null) }
+        is RinMenu.ForLecture -> {
+            val lecture = app.lectures.firstOrNull { it.id == menu.lecture.id } ?: return
+            val actions = buildList {
+                if (hasManualSend(app, lecture)) add(manualSendAction(app, lecture, setMenu))
+                add(SheetAction("move", "Move to folder") { next -> next { setMenu(RinMenu.MoveLecture(lecture)) } })
+                add(SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameLecture(lecture)) } })
+                add(SheetAction("share", "Share") { next -> next { done() } })
+                add(SheetAction("trash", "Delete", destructive = true, enabled = app.busy.isBlank()) { next -> next {
+                    if (lecture.remoteId.isNotBlank()) setMenu(RinMenu.ConfirmDeleteLecture(lecture))
+                    else { setMenu(null); app.deleteLecture(lecture) }
+                } })
+            }
+            RinActionSheet(title(lecture, app.libraryContent[lecture.id]), date(lecture), actions) { setMenu(null) }
+        }
+        is RinMenu.SendLecture -> {
+            val lecture = app.lectures.firstOrNull { it.id == menu.lecture.id } ?: return
+            val courses = app.uploadCourses(lecture)
+            RinActionSheet("Choose a course", if (courses.isEmpty()) "No courses available" else null, courses.map { course ->
+                SheetAction("upload", "Send to ${course.name}", enabled = app.busy.isBlank()) { next -> next {
+                    setMenu(null)
+                    app.sendRecording(lecture, course.id)
+                } }
+            }) { setMenu(null) }
+        }
         is RinMenu.ForFolder -> RinActionSheet(menu.course.name, lectureCount(app.folderLectures(menu.course).count(app::visible)), buildList {
             add(SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameFolder(menu.course)) } })
             add(SheetAction("folderAdd", "New folder") { next -> next { setMenu(RinMenu.NewFolder) } })
@@ -673,9 +694,8 @@ private fun RecordControl(active: Boolean, disabled: Boolean, onStart: () -> Uni
 
 @Composable
 private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -> Unit) {
-    val result = app.content[lecture.id]
-    val courses = app.account?.courses.orEmpty()
-    var course by rememberSaveable(lecture.id, lecture.unit) { mutableStateOf(lecture.unit) }
+    val result = app.content[lecture.id] ?: lecture.saved
+    val work = lectureWork(app, lecture, result)
     var transcript by rememberSaveable(lecture.id) { mutableStateOf(false) }
     var selection by remember(lecture.id) { mutableStateOf(TextFieldValue()) }
     var correcting by remember(lecture.id) { mutableStateOf<String?>(null) }
@@ -685,14 +705,19 @@ private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -
         LectureHeading(title(lecture, result ?: app.libraryContent[lecture.id]), date(lecture), lectureFolderName(app, lecture)) {
             onMenu(RinMenu.MoveLecture(lecture))
         }
-        if (result?.status != "done" || !hasContent) {
-            Spacer(Modifier.height(28.dp))
-            LectureStatus(app, lecture, result, courses, course, { course = it }, idle)
+        if (work != null) {
+            Spacer(Modifier.height(16.dp))
+            LectureStatus(app, lecture, work)
+        } else if (!hasContent) {
+            Spacer(Modifier.height(16.dp))
+            Text(if (lecture.submitted) "No notes available." else "Saved on device", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (result != null && hasContent) {
             Spacer(Modifier.height(16.dp))
-            RinTabs(listOf("Notes", "Transcript"), if (transcript) 1 else 0, { transcript = it == 1 })
-            if (transcript) {
+            val hasNotes = result.notes.isNotBlank()
+            val hasTranscript = result.transcript.isNotBlank()
+            if (hasNotes && hasTranscript) RinTabs(listOf("Notes", "Transcript"), if (transcript) 1 else 0, { transcript = it == 1 })
+            if (hasTranscript && (!hasNotes || transcript)) {
                 // Read-only but selectable: select a misheard word, then teach Rin its right spelling.
                 val text = result.transcript.ifBlank { "No transcript yet." }
                 val field = selection.takeIf { it.text == text } ?: TextFieldValue(text)
@@ -734,35 +759,59 @@ private fun lectureFolderName(app: MainActivity, lecture: Lecture): String = whe
     else -> app.libraryCourses.firstOrNull { it.id == folder }?.name ?: folder
 }
 
-@Composable
-private fun LectureStatus(
-    app: MainActivity,
-    lecture: Lecture,
-    result: LectureContent?,
-    courses: List<Course>,
-    course: String,
-    onCourseSelected: (String) -> Unit,
-    idle: Boolean,
-) {
-    val uploading = app.uploadingLectureId == lecture.id
-    val failed = result?.status == "failed"
-    val processing = uploading || (lecture.submitted && !failed && result?.status != "done")
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Nothing to read or tick off: a breathing mark while it works, a warning mark if it could not.
-        if (processing) RinProcessingMark(uploading = uploading)
-        else if (failed) {
-            Box(Modifier.size(72.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.error.copy(alpha = .1f)),
-                contentAlignment = Alignment.Center) { Glyph("warning", "Failed", tint = MaterialTheme.colorScheme.error, size = 30.dp) }
-            if (result?.canRetryNotes == true) RinButton("Retry notes", { app.retryNotes(lecture) }, kind = RinButtonKind.Soft, enabled = idle)
+private enum class LectureWork(val label: String) {
+    Uploading("Uploading recording"), Processing("Processing recording"), UploadFailed("Upload failed"),
+    NotesFailed("Notes generation failed"), TranscriptFailed("Transcription failed"),
+}
+
+private fun lectureWork(app: MainActivity, lecture: Lecture, result: LectureContent?): LectureWork? = when {
+    app.uploadingLectureId == lecture.id -> LectureWork.Uploading
+    !lecture.submitted && app.failedUploadCourse(lecture) != null -> LectureWork.UploadFailed
+    result?.status == "failed" && result.canRetryNotes -> LectureWork.NotesFailed
+    result?.status == "failed" -> LectureWork.TranscriptFailed
+    lecture.submitted && result?.status != "done" -> LectureWork.Processing
+    else -> null
+}
+
+private fun retryUploadCourse(app: MainActivity, lecture: Lecture): String? =
+    app.failedUploadCourse(lecture)?.takeIf { id -> app.uploadCourses(lecture).any { it.id == id } }
+
+private fun hasManualSend(app: MainActivity, lecture: Lecture): Boolean =
+    !lecture.submitted && app.shortRecording?.id != lecture.id && app.uploadingLectureId != lecture.id &&
+        retryUploadCourse(app, lecture) == null
+
+private fun manualSendAction(app: MainActivity, lecture: Lecture, setMenu: (RinMenu?) -> Unit): SheetAction {
+    if (app.account == null) return SheetAction("account", "Sign in to send", enabled = app.busy.isBlank()) { next -> next {
+        setMenu(null)
+        app.accountOpen = true
+    } }
+    val courses = app.uploadCourses(lecture)
+    val course = courses.singleOrNull()
+    val label = when {
+        courses.isEmpty() -> "No course available to send"
+        course != null -> "Send to ${course.name}"
+        else -> "Send recording…"
+    }
+    return SheetAction("upload", label, enabled = app.busy.isBlank() && courses.isNotEmpty()) { next -> next {
+        if (course == null) setMenu(RinMenu.SendLecture(lecture))
+        else {
+            setMenu(null)
+            app.sendRecording(lecture, course.id)
         }
-        if (!lecture.submitted) {
-            if (app.account == null) RinButton("Sign in to send", { app.accountOpen = true }, kind = RinButtonKind.Soft)
-            else if (!uploading) {
-                if (lecture.unit.isBlank()) Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    courses.forEach { item -> RinChoiceRow(item.name, item.id == course, idle) { onCourseSelected(item.id) } }
-                }
-                RinButton("Send to Rin", { app.sendRecording(lecture, course) }, enabled = idle && course.isNotBlank())
-            }
+    } }
+}
+
+@Composable
+private fun LectureStatus(app: MainActivity, lecture: Lecture, work: LectureWork) {
+    val retry: (() -> Unit)? = when (work) {
+        LectureWork.UploadFailed -> retryUploadCourse(app, lecture)?.let { course -> { app.sendRecording(lecture, course); Unit } }
+        LectureWork.NotesFailed -> if (app.visible(lecture) && app.account != null) ({ app.retryNotes(lecture); Unit }) else null
+        else -> null
+    }
+    Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
+        when (work) {
+            LectureWork.Uploading, LectureWork.Processing -> RinProcessingMark(uploading = work == LectureWork.Uploading)
+            else -> RinProcessingFailure(work.label, retry, enabled = app.busy.isBlank())
         }
     }
 }
