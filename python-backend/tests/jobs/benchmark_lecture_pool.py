@@ -37,6 +37,8 @@ UNIT = "POOL 101"
 GEMINI_SECONDS = 0.25
 POLL_SECONDS = 0.25
 WORKERS = 2
+PAPER_TARGET_SECONDS = 2.0
+BORROW_GRACE_SECONDS = 2.0
 
 
 def now() -> datetime:
@@ -58,7 +60,25 @@ def stub_embed(texts, **_kwargs):
     return [[1.0] + [0.0] * (settings.EMBED_DIM - 1) for _ in texts]
 
 
-def run_worker(bucket, role, ready, paused):
+def priority_handler():
+    idle_since = time.monotonic()
+
+    def process_next() -> bool:
+        nonlocal idle_since
+        if worker.paper.process_next() or worker.text.process_next():
+            idle_since = time.monotonic()
+            return True
+        if time.monotonic() - idle_since < BORROW_GRACE_SECONDS:
+            return False
+        if not worker.audio.process_next():
+            return False
+        idle_since = time.monotonic()
+        return True
+
+    return process_next
+
+
+def run_worker(bucket, role, ready, paused, borrowed):
     os.setsid()
     settings.S3_BUCKET = bucket
     gemini.generate = stub_generate
@@ -71,6 +91,22 @@ def run_worker(bucket, role, ready, paused):
         ready.set()
 
     worker.open_db = open_and_signal
+    if role == "priority-borrow":
+        claim_audio = worker.audio.claim_job
+
+        def record_borrowed_claim(kind):
+            job = claim_audio(kind)
+            if job is not None:
+                borrowed.value += 1
+            return job
+
+        worker.audio.claim_job = record_borrowed_claim
+
+        def open_and_enable_borrowing():
+            worker.HANDLERS = [priority_handler()]
+            open_and_signal()
+
+        worker.open_db = open_and_enable_borrowing
     if role == "audio":
         worker.HANDLERS = [worker.audio.process_next]
     if role == "non-audio":
@@ -90,9 +126,9 @@ def run_worker(bucket, role, ready, paused):
     worker.run_worker()
 
 
-def start_worker(context, role, paused=None):
+def start_worker(context, role, paused=None, borrowed=None):
     ready = context.Event()
-    process = context.Process(target=run_worker, args=(settings.S3_BUCKET, role, ready, paused))
+    process = context.Process(target=run_worker, args=(settings.S3_BUCKET, role, ready, paused, borrowed))
     process.start()
     if not ready.wait(20):
         stop_worker(process)
@@ -231,23 +267,32 @@ def summarize(done: dict, audio_ms: dict, recording_ended: datetime, last_upload
     return {"transcript_ready_after_recording": distribution([
             (ready - recording_ended).total_seconds() for ready in lecture_ready.values()]),
         "notes_ready_after_recording": distribution([(job["observed"] - recording_ended).total_seconds() for job in notes]),
-        "paper_queue_wait": distribution([job["queue_seconds"] for job in done.values() if job["kind"] == "paper"]),
         "notes_queue_wait": distribution([job["queue_seconds"] for job in notes]),
         "audio_minutes": round(sum(audio_ms.values()) / 60_000, 3),
         "backlog_drain_after_last_upload_seconds": round((drained - last_upload).total_seconds(), 3),
         "recovered_audio_attempts": done[recovery_job]["attempts"] if recovery_job else None}
 
 
-def exercise(client, fixtures, lectures, workers, completed, context, role, fault_pipe, delay, timeout):
+def paper_probes(client, student, offsets: list[float], origin: float) -> list[tuple[str, datetime]]:
+    submitted = []
+    for offset in offsets:
+        time.sleep(max(0, origin + offset - time.monotonic()))
+        submitted.append(upload_paper(client, student))
+    return submitted
+
+
+def exercise(client, fixtures, lectures, workers, completed, context, role, fault_pipe, delay, timeout, offsets):
     deadline = time.monotonic() + timeout
     started = now()
     print(f"Submitting first segments for {len(lectures)} concurrent lectures", file=sys.stderr)
-    with ThreadPoolExecutor(max_workers=len(lectures)) as senders:
+    with ThreadPoolExecutor(max_workers=len(lectures) + 1) as senders:
         submitted = dict(senders.map(lambda lecture: upload_segment(client, lecture, 0, fixtures[0]), lectures))
         wait_for_claims(list(submitted), WORKERS if role == "mixed" else 1, deadline, workers)
         print("Audio pool busy; queueing paper and declaring final segment counts", file=sys.stderr)
+        probe_origin = time.monotonic()
         paper_id, paper_at = upload_paper(client, lectures[0][0])
         submitted[paper_id] = paper_at
+        more_papers = senders.submit(paper_probes, client, lectures[0][0], offsets, probe_origin)
         recording_ended = now()
         for student, lecture in lectures:
             result = request(client, student, f"/transcripts/{lecture}/finish", {"expected_segments": len(fixtures)})
@@ -264,6 +309,7 @@ def exercise(client, fixtures, lectures, workers, completed, context, role, faul
         time.sleep(delay)
         print("Submitting delayed tails", file=sys.stderr)
         submitted.update(senders.map(lambda lecture: upload_segment(client, lecture, 1, fixtures[1]), lectures))
+        submitted.update(more_papers.result())
     last_upload = now()
     print("Waiting for audio, paper, and notes to drain", file=sys.stderr)
     done, durations, drained = collect([lecture for _, lecture in lectures], submitted, completed,
@@ -277,6 +323,9 @@ def exercise(client, fixtures, lectures, workers, completed, context, role, faul
         if transcript.json()["segments_done"] != len(fixtures) or notes.json()["status"] != "done":
             raise RuntimeError("The API did not publish a complete lecture and notes")
     metrics = summarize(done, durations, recording_ended, last_upload, drained, recovery_job)
+    waits = [done[job_id]["queue_seconds"] for job_id in submitted if done[job_id]["kind"] == "paper"]
+    metrics["paper_queue_wait"] = distribution(waits)
+    metrics["papers_over_target"] = sum(wait > PAPER_TARGET_SECONDS for wait in waits)
     last_audio = max(job["observed"] for job in done.values() if job["kind"] == "audio")
     metrics["burst_audio_hours_per_wall_hour"] = round(sum(durations.values()) / 1000 / (last_audio - started).total_seconds(), 3)
     if recovery_job and done[recovery_job]["attempts"] != 2:
@@ -284,9 +333,10 @@ def exercise(client, fixtures, lectures, workers, completed, context, role, faul
     return metrics
 
 
-def benchmark(fixtures, count, mode, inject_restart, delay, timeout):
+def benchmark(fixtures, count, mode, inject_restart, delay, timeout, offsets):
     context = multiprocessing.get_context("spawn")
-    roles = ["mixed", "mixed"] if mode == "mixed" else ["audio", "non-audio"]
+    roles = {"mixed": ["mixed", "mixed"], "split": ["audio", "non-audio"],
+        "priority-borrow": ["audio", "priority-borrow"]}[mode]
     with test_db(), test_bucket():
         students = [str(uuid4()) for _ in range(count)]
         # Use the real API and ownership queries; only the in-process client's auth is synthetic.
@@ -301,6 +351,7 @@ def benchmark(fixtures, count, mode, inject_restart, delay, timeout):
         original_auth = settings.AUTH_ALLOW_INSECURE_DEV
         settings.AUTH_ALLOW_INSECURE_DEV = True
         workers = []
+        borrowed = context.Value("i", 0)
         receiver, sender = context.Pipe(duplex=False)
         try:
             with TestClient(api.app) as client:
@@ -309,14 +360,16 @@ def benchmark(fixtures, count, mode, inject_restart, delay, timeout):
                 request(client, students[0], "/units", {"id": UNIT, "name": "Lecture pool benchmark"})
                 lectures = [(student, request(client, student, "/transcripts", {"unit_id": UNIT})["id"]) for student in students]
                 for i, role in enumerate(roles):
-                    workers.append(start_worker(context, role, sender if inject_restart and i == 0 else None))
+                    workers.append(start_worker(context, role, sender if inject_restart and i == 0 else None, borrowed))
                 stop = Event()
                 completed: dict[str, datetime] = {}
                 with ThreadPoolExecutor(max_workers=1) as observer:
                     observation = observer.submit(observe_completions, stop, completed)
                     try:
-                        return exercise(client, fixtures, lectures, workers, completed, context, roles[0],
-                            receiver if inject_restart else None, delay, timeout)
+                        metrics = exercise(client, fixtures, lectures, workers, completed, context, roles[0],
+                            receiver if inject_restart else None, delay, timeout, offsets)
+                        metrics["borrowed_audio_jobs"] = borrowed.value
+                        return metrics
                     finally:
                         stop.set()
                         observation.result()
@@ -334,13 +387,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--segments", type=Path, nargs=2, required=True, metavar=("FIRST", "TAIL"))
     parser.add_argument("--lectures", type=int, default=3)
-    parser.add_argument("--mode", choices=("mixed", "split"), required=True)
+    parser.add_argument("--mode", choices=("mixed", "split", "priority-borrow"), required=True)
+    parser.add_argument("--paper-offsets", type=float, nargs="*", default=[], metavar="SECONDS",
+        help="additional paper probes at these offsets after the initial saturation probe")
     parser.add_argument("--tail-delay", type=float, default=2)
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--restart", action="store_true", help="kill one worker after a committed claim and recover it")
     args = parser.parse_args()
     if not 2 <= args.lectures <= 12 or not 0 <= args.tail_delay <= 60 or not 15 <= args.timeout <= 1800:
         parser.error("Use 2–12 lectures, 0–60s tail delay and 15–1800s timeout")
+    if (len(args.paper_offsets) > 8 or any(not 0 < offset <= min(60, args.timeout / 2) for offset in args.paper_offsets)
+            or args.paper_offsets != sorted(set(args.paper_offsets))):
+        parser.error("Provide up to eight unique, increasing paper offsets within 60s and half the timeout")
     if any(not path.is_file() or path.suffix not in settings.ALLOWED_SUFFIXES for path in args.segments):
         parser.error("Provide two existing speech fixtures with supported audio suffixes")
     fixture_hashes = []
@@ -350,8 +408,10 @@ def main() -> None:
     report = {"mode": args.mode, "workers": WORKERS, "lectures": args.lectures, "fixture_sha256": fixture_hashes,
         "tail_delay_seconds": args.tail_delay, "fault_injection": args.restart,
         "gemini_stub_seconds_per_call": GEMINI_SECONDS, "observation_poll_seconds": POLL_SECONDS,
-        "cpu_affinity_count": len(os.sched_getaffinity(0)),
-        "metrics": benchmark(args.segments, args.lectures, args.mode, args.restart, args.tail_delay, args.timeout)}
+        "cpu_affinity_count": len(os.sched_getaffinity(0)), "paper_offsets_seconds": [0, *args.paper_offsets],
+        "paper_wait_target_seconds": PAPER_TARGET_SECONDS, "borrow_grace_seconds": BORROW_GRACE_SECONDS,
+        "metrics": benchmark(args.segments, args.lectures, args.mode, args.restart, args.tail_delay,
+            args.timeout, args.paper_offsets)}
     print(json.dumps(report, indent=2))
 
 
