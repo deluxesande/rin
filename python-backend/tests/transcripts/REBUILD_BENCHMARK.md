@@ -1,5 +1,7 @@
 # Transcript rebuild benchmark
 
+For the full reading order and next workload experiment, see the [audio optimization handoff](../AUDIO_OPTIMIZATION.md).
+
 When a missing early segment completes, Rin fills in lecture timestamps for the contiguous segment prefix. The old rebuild issued one database update per segment, including offsets that had not changed. The new rebuild sends one batch update and skips unchanged timestamps.
 
 From `python-backend/`, with the development PostgreSQL service running:
