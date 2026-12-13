@@ -7,6 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from tests.benchmark_dashboard import render_dashboard, trend
 from tests.benchmark_processes import parse_stat, process_metrics
 
 
@@ -24,6 +25,34 @@ def check_process_stats():
     fields[19] = "91"  # Same PID, different process lifetime.
     reused = parse_stat("25 (other) " + " ".join(fields))
     assert process_metrics([reused], [process], 1)[0]["cpu_cores"] is None
+
+
+def check_dashboard():
+    frame = {"state": "finished", "exit_code": 0, "elapsed_seconds": 2.1,
+        "cpu_cores": None, "peak_cpu_cores": 0.01, "peak_rss_bytes": 123498496, "processes": [],
+        "resource_history": [[None, 50000000], [0, 80000000], [0.01, 123498496]],
+        "progress": {"phase_totals_seconds": {"Setup": 0.1, "Transcribe": 2}},
+        "cgroup": {"affinity_cpus": 8, "cpu_quota_cores": None, "memory_limit_bytes": None,
+            "memory_bytes": 712142848, "throttled_periods": None, "oom_kills": 0}}
+    log = Path("live.json.log")
+    report = render_dashboard(frame, log, width=80, color=True, unicode=True)
+    assert "Completed successfully" in report and "2.1s elapsed" in report
+    assert "<1% of available CPU" in report and "117.8 MiB" in report
+    assert "·▁█" in report and " may include other workloads" in report
+    assert "\033[" in report and report.index("Transcribe") < report.index("Setup")
+    assert "Benchmark log: live.json.log" in report
+
+    frame["exit_code"] = 7
+    plain = render_dashboard(frame, log, width=32, color=False, unicode=False)
+    assert "Failed (exit code 7)" in plain and plain.isascii() and "\033[" not in plain
+    assert max(map(len, plain.splitlines())) <= 32
+    assert trend([None, 0, 0.5, 1], 1, 2, False) == "~#"
+
+    # Old snapshot, or a run that exited before sampling CPU.
+    frame.pop("resource_history")
+    frame["peak_cpu_cores"] = 0
+    plain = render_dashboard(frame, log, width=80, color=False, unicode=False)
+    assert "CPU     Peak not measured" in plain and "scaled to each run peak" not in plain
 
 
 def check_live():
@@ -69,22 +98,28 @@ with phase("Waiting"):
                     try:
                         assert watcher.stdout is not None
                         assert select.select([watcher.stdout], [], [], 5)[0]
-                        assert json.loads(watcher.stdout.readline())["state"] == "running"
+                        watched = json.loads(watcher.stdout.readline())
+                        assert watched["state"] == "running" and "resource_history" not in watched
                     finally:
                         watcher.terminate()
             finally:
                 runner.terminate()
                 output, _ = runner.communicate(timeout=10)
             assert runner.returncode == 143
-            assert json.loads(output.splitlines()[-1])["exit_code"] == 143
+            final = json.loads(output.splitlines()[-1])
+            assert final["exit_code"] == 143 and "resource_history" not in final
+            history = json.loads(status.read_text())["resource_history"]
+            assert len(history) >= 2 and history[-1][1] > 0
 
         failed = subprocess.run([*monitor, "run", "--status", str(status), "--", sys.executable,
             "-c", "print('child output'); raise SystemExit(7)"], capture_output=True, text=True, timeout=5)
         assert failed.returncode == 7 and json.loads(status.read_text())["exit_code"] == 7
+        assert "Failed (exit code 7)" in failed.stdout and "\033[" not in failed.stdout
         assert status.with_suffix(".json.log").read_text() == "child output\n"
 
 
 if __name__ == "__main__":
+    check_dashboard()
     if sys.platform.startswith("linux"):
         check_process_stats()
         check_live()

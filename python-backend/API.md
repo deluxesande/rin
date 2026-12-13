@@ -132,6 +132,8 @@ Audio cleanup runs asynchronously and retries on storage failures. Where an uplo
 
 ### `GET /transcripts`
 
+Each row includes a `status` and a `preview` of up to 500 characters (or `null`). Use the notes endpoint for the full document.
+
 Lists only the caller's transcripts, newest `created_at` first (id breaks ties).
 Query: `limit` defaults to 50, range 1–100; `offset` defaults to 0, minimum 0. Invalid pagination returns 422.
 Response `200`: `[{"id":"<UUID>","unit_id":"CSC 2101","title":null,"created_at":"<ISO timestamp>","finished_at":null}]`.

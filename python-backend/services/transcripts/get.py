@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from services.corrections.get import get_matcher
 from services.db.engine import connection
@@ -74,11 +74,18 @@ def has_transcript(transcript_id: str, student_id: str | None = None) -> bool:
 
 
 def get_transcripts(student_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
-    # 1. Page only the caller's lectures, newest first. unit_id is the student's own code (external contract).
+    # 1. Page only the caller's lectures, newest first, with a small preview instead of the full document.
+    # unit_id is the student's own code (external contract).
+    audio_failed = select(Job.id).where(
+        Job.transcript_id == Transcript.id, Job.kind == "audio", Job.status == "failed",
+    ).exists()
+    notes_status = select(Job.status).where(Job.transcript_id == Transcript.id, Job.kind == "text").scalar_subquery()
+    status = case((audio_failed, "failed"), else_=func.coalesce(notes_status, "none")).label("status")
+    preview = func.left(func.coalesce(func.nullif(Transcript.summary, ""), Transcript.notes), 500).label("preview")
     with connection() as db:
         rows = db.execute(
             select(Transcript.id, CourseUnit.code.label("unit_id"), Transcript.title, Transcript.created_at,
-                   Transcript.finished_at)
+                   Transcript.finished_at, status, preview)
             .join(CourseUnit, CourseUnit.id == Transcript.unit_id)
             .where(Transcript.student_id == student_id)
             .order_by(Transcript.created_at.desc(), Transcript.id.desc())

@@ -1,11 +1,11 @@
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 
 import main
 from services.db.engine import connection
-from services.db.models import Job
+from services.db.models import Job, Transcript
 from tests.testdb import test_db
 
 with test_db(), TestClient(main.app) as client:
@@ -34,6 +34,12 @@ with test_db(), TestClient(main.app) as client:
     assert client.get(f"/transcripts/{first}").json()["student_id"] == owner
     assert [row["id"] for row in client.get("/transcripts").json()] == [second, first]
     assert client.get("/transcripts?limit=1&offset=1").json()[0]["id"] == first
+    with connection() as db:
+        db.execute(update(Transcript).where(Transcript.id == first).values(title="Finished note", summary="", notes="x" * 700))
+        db.execute(insert(Job).values(kind="text", object_key="", transcript_id=first, status="done"))
+    pending, ready = client.get("/transcripts").json()
+    assert (pending["status"], pending["preview"]) == ("none", None)
+    assert (ready["title"], ready["status"], ready["preview"]) == ("Finished note", "done", "x" * 500)
     for query in ("limit=101", "limit=0", "offset=-1"):
         assert client.get(f"/transcripts?{query}").status_code == 422
     job = client.post(f"/transcripts/{first}/segments", json={"seq": 0, "filename": "a.wav"}).json()["job_id"]
@@ -50,7 +56,7 @@ with test_db(), TestClient(main.app) as client:
     paper_job, text_job = str(uuid4()), str(uuid4())
     with connection() as db:
         db.execute(insert(Job).values(id=paper_job, kind="paper", object_key="test.pdf", status="done"))
-        db.execute(insert(Job).values(id=text_job, kind="text", object_key="", transcript_id=first, status="done"))
+        db.execute(insert(Job).values(id=text_job, kind="text", object_key="", transcript_id=second, status="done"))
     assert client.get(f"/jobs/{paper_job}").status_code == 200
     assert client.post(f"/jobs/{paper_job}/uploaded").json() == {"status": "done"}
     assert client.get(f"/jobs/{text_job}").status_code == 404

@@ -1,2 +1,5 @@
-# Local generated knowledge graph and its cache
-/graphify-out/
+local.pid
+graphify-out/
+python-backend/.benchmark-data/
+__pycache__/
+.DS_Store

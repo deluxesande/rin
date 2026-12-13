@@ -10,70 +10,21 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import deque
 from pathlib import Path
 
+from tests.benchmark_dashboard import HISTORY_SIZE, draw_dashboard
 from tests.benchmark_events import EVENT_FILE, Progress
 from tests.benchmark_processes import cgroup_path, get_limits, get_processes, group_metrics, process_metrics, sample_group
 
 DEFAULT_STATUS = Path(".benchmark-data/live.json")
 
 
-def mib(value: int | None) -> str:
-    return "–" if value is None else f"{value / 1024**2:.1f} MiB"
-
-
-def draw(frame: dict, as_json: bool) -> None:
+def draw(frame: dict, status: Path, as_json: bool) -> None:
     if as_json:
-        print(json.dumps(frame), flush=True)
+        print(json.dumps({key: value for key, value in frame.items() if key != "resource_history"}), flush=True)
         return
-    group = frame["cgroup"]
-    quota = group["cpu_quota_cores"]
-    cpu = frame["cpu_cores"]
-    cpu_text = "–" if cpu is None else f"{cpu:.2f} cores"
-    rss = mib(frame["rss_bytes"] if frame["state"] == "running" else None)
-    lines = [f"RIN BENCHMARK  ·  {frame['state'].upper()}  ·  {frame['elapsed_seconds']:.1f}s",
-        f"Benchmark processes: {cpu_text}  |  sampled peak {frame['peak_cpu_cores']:.2f} cores  |"
-        f"  summed RSS {rss} (peak {mib(frame['peak_rss_bytes'])})",
-        f"Launch limits: {group['affinity_cpus']} affinity CPUs  |  quota {quota if quota is not None else '–'} cores",
-        f"Launch cgroup (may be shared): memory {mib(group['memory_bytes'])} / {mib(group['memory_limit_bytes'])}  |"
-        f"  throttled periods +{display(group['throttled_periods'])}  |  OOM kills +{display(group['oom_kills'])}"]
-    if frame["state"] == "running" and time.time() - frame["sampled_at"] > 3 * frame["interval_seconds"] + 1:
-        lines.append("No recent samples; the sampler may have stopped.")
-    if frame["exit_code"] is not None:
-        lines.append(f"Exit code: {frame['exit_code']}")
-    capacity = min(group["affinity_cpus"], quota) if quota is not None else group["affinity_cpus"]
-    if cpu is not None and cpu >= 0.9 * capacity:
-        lines.append("CPU: near the launch CPU limit in this sample.")
-    progress = frame.get("progress", {})
-    if label := progress.get("label"):
-        lines.append(f"\n{label}")
-    if active := progress.get("active"):
-        lines.append(f"Current: {active['name']}  ·  {active['seconds']:.1f}s")
-    if totals := progress.get("phase_totals_seconds"):
-        ranked = sorted(totals.items(), key=lambda entry: entry[1], reverse=True)
-        lines.append("Completed stages (run totals, slowest first): " +
-            "  |  ".join(f"{name} {seconds:.2f}s" for name, seconds in ranked))
-    for row in progress.get("jobs", []):
-        wait, elapsed = row["queue_seconds"], row["elapsed_seconds"]
-        wait_text = "–" if wait is None else f"{wait:.2f}s"
-        kind = "notes" if row["kind"] == "text" else row["kind"]
-        lines.append(f"  {kind:>5} {row['status']:<10} queued for {wait_text:<8}  elapsed {elapsed:.2f}s")
-    if frame["processes"]:
-        lines.extend(["", "    PID    PPID   STATE  THREADS    CORES         RSS  PROCESS"])
-    for row in frame["processes"][:15]:
-        cores = "–" if row["cpu_cores"] is None else f"{row['cpu_cores']:.2f}"
-        name = "".join(char if char.isprintable() else "?" for char in row["name"])
-        lines.append(f"{row['pid']:7} {row['parent']:7} {row['state']:>7} {row['threads']:8}"
-            f" {cores:>8} {mib(row['rss_bytes']):>11}  {name}")
-    if len(frame["processes"]) > 15:
-        lines.append(f"  … {len(frame['processes']) - 15} more (use --json for all)")
-    if sys.stdout.isatty() and os.environ.get("TERM") != "dumb":
-        print("\033[H\033[J", end="")
-    print("\n".join(lines), flush=True)
-
-
-def display(value: int | None) -> str:
-    return "–" if value is None else str(value)
+    draw_dashboard(frame, status)
 
 
 def publish(status: Path, frame: dict) -> None:
@@ -129,6 +80,7 @@ def monitor(args: argparse.Namespace, status: Path, log, events) -> int:
     started = previous_at = time.monotonic()
     previous = []
     peak_cpu, peak_rss = 0.0, 0
+    history: deque[tuple[float | None, int | None]] = deque(maxlen=HISTORY_SIZE)
     interrupted = 0
 
     def request_stop(signum, _frame):
@@ -152,17 +104,20 @@ def monitor(args: argparse.Namespace, status: Path, log, events) -> int:
                     rss = sum(row["rss_bytes"] for row in rows)
                     peak_cpu = max(peak_cpu, cpu or 0)
                     peak_rss = max(peak_rss, rss)
+                    if code is None:
+                        history.append((cpu, rss if rows else None))
                     exit_code = 128 - code if code is not None and code < 0 else code
                     progress.read(events)
                     frame = {"state": "running" if code is None else "finished", "exit_code": exit_code,
                         "sampled_at": time.time(), "elapsed_seconds": now - started,
                         "interval_seconds": args.interval, "cpu_cores": cpu, "rss_bytes": rss,
                         "peak_cpu_cores": peak_cpu, "peak_rss_bytes": peak_rss, "processes": rows,
+                        "resource_history": list(history),
                         "cgroup": group_metrics(sample_group(group), baseline, limits),
                         "progress": progress.snapshot(now, running=code is None)}
                     publish(status, frame)
                     if args.json or sys.stdout.isatty() or exit_code is not None:
-                        draw(frame, args.json)
+                        draw(frame, status, args.json)
                     if exit_code is not None:
                         return exit_code
                     previous, previous_at = current, now
@@ -180,14 +135,18 @@ def monitor(args: argparse.Namespace, status: Path, log, events) -> int:
 
 def watch(args: argparse.Namespace) -> int:
     previous = None
+    frame = None
     print(f"Watching {args.status}; start a benchmark with `benchmark_monitor run`.", file=sys.stderr)
     while True:
         try:
             snapshot = args.status.read_text()
         except FileNotFoundError:
             snapshot = None
-        if snapshot is not None and (snapshot != previous or sys.stdout.isatty() and not args.json):
-            draw(json.loads(snapshot), args.json)
+        changed = snapshot != previous
+        if changed:
+            frame = json.loads(snapshot) if snapshot is not None else None
+        if frame and (changed or (sys.stdout.isatty() and not args.json and frame["state"] == "running")):
+            draw(frame, args.status, args.json)
         previous = snapshot
         time.sleep(args.interval)
 

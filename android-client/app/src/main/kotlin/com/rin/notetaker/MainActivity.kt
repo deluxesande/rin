@@ -1,0 +1,630 @@
+package com.rin.notetaker
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+private const val LOCAL_FOLDER = "local:"
+internal const val INBOX = "INBOX"
+private const val DICTIONARY_STALE = "dictionary_stale"
+/** A recording this short is most likely an accidental tap, so it asks before it is kept or sent. */
+internal const val SHORT_RECORDING_MS = 3000L
+private val quietSuccesses = setOf("Saved on this device.", "Upload accepted. Rin is processing the lecture.",
+    "Signed out. Recordings stay on this device.")
+private const val DEV_STUDENT = "00000000-0000-4000-8000-00000000a0d1"
+
+internal class MicChoice(val key: String, val label: String, val detail: String, val info: android.media.AudioDeviceInfo?)
+
+class MainActivity : ComponentActivity() {
+    private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var store: LectureStore
+    private lateinit var recorder: VoiceRecorder
+    private var api: RinApi? = null
+    private var recordingLimit: Job? = null
+    internal val libraryCourses get() = account?.courses.orEmpty() + localFolders
+    internal var account by mutableStateOf<Account?>(null)
+        private set
+    internal var lectures by mutableStateOf(emptyList<Lecture>())
+        private set
+    internal var currentCourse by mutableStateOf<Course?>(null)
+    internal var selected by mutableStateOf<String?>(null)
+    internal var settingsOpen by mutableStateOf(false)   // the Settings tab
+    internal var accountOpen by mutableStateOf(false)    // sign-in and server, opened from the profile button
+
+    // Preferences. Each is saved the moment it changes.
+    internal var themeMode by mutableIntStateOf(0)       // 0 follow the phone, 1 light, 2 dark
+        private set
+    internal var haptics by mutableStateOf(true)
+        private set
+    internal var autoProcess by mutableStateOf(true)
+        private set
+    internal fun setThemeMode(mode: Int) { themeMode = mode; prefs.edit().putInt("theme", mode).apply() }
+    internal fun setHaptics(on: Boolean) { haptics = on; prefs.edit().putBoolean("haptics", on).apply() }
+    internal fun setAutoProcess(on: Boolean) { autoProcess = on; prefs.edit().putBoolean("auto_process", on).apply() }
+    internal var recordingSince by mutableStateOf<Long?>(null)
+        private set
+    internal var uploadingLectureId by mutableStateOf<String?>(null)
+        private set
+    internal var busy by mutableStateOf("")
+        private set
+    // One-time microphone choice. null means the tester has not picked yet, so the first recording asks.
+    internal var micKey by mutableStateOf<String?>(null)
+        private set
+    internal var micPickerOpen by mutableStateOf(false)
+        private set
+    private var startAfterPick = false
+    private var recordingFolder = ""
+    // Debug-only tester aid, off unless switched on in Account: a pill with the live mic name and level while recording.
+    internal var showMicReadout by mutableStateOf(false)
+        private set
+    internal fun setMicReadout(on: Boolean) {
+        showMicReadout = on
+        prefs.edit().putBoolean("mic_readout", on).apply()
+    }
+    @Volatile private var lastPeak = 0
+    private var meterJob: Job? = null
+
+    internal fun micChoices(): List<MicChoice> {
+        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val usable = setOf(android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+        val devices = audio.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS).filter { it.type in usable }.map {
+            val kind = when (it.type) {
+                android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Built-in microphone"
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headset"
+                android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "USB microphone"
+                else -> "Bluetooth microphone"
+            }
+            MicChoice("${it.type}|${it.address}|${it.productName}", kind, it.productName?.toString().orEmpty(), it)
+        }
+        return listOf(MicChoice("auto", "Automatic", "Let Android choose", null)) + devices
+    }
+
+    internal fun micName(): String = micChoices().firstOrNull { it.key == micKey }?.label ?: "Automatic"
+
+    internal fun openMicPicker(startAfter: Boolean = false) {
+        startAfterPick = startAfter
+        micPickerOpen = true
+    }
+
+    internal fun dismissMicPicker() {
+        micPickerOpen = false
+        startAfterPick = false
+    }
+
+    internal fun chooseMic(key: String) {
+        micKey = key
+        prefs.edit().putString("mic_key", key).apply()
+        micPickerOpen = false
+        if (startAfterPick) { startAfterPick = false; startRecording() }
+    }
+
+    internal var toast by mutableStateOf<RinToast?>(null)
+        private set
+    private var toastSeq = 0L
+    // Older call sites still assign text here. Successes become a wordless check; anything else is an error toast.
+    internal var message: String
+        get() = ""
+        set(value) {
+            if (value.isBlank()) return
+            if (value in quietSuccesses) showToast(ToastKind.Success) else showToast(ToastKind.Error, value)
+        }
+
+    internal fun showToast(kind: ToastKind, text: String? = null, action: String? = null, onAction: (() -> Unit)? = null) {
+        toast = RinToast(++toastSeq, kind, text, action, onAction)
+    }
+
+    internal fun dismissToast(id: Long) {
+        if (toast?.id == id) toast = null
+    }
+
+    internal val localFolders = mutableStateListOf<Course>()
+    private val folderTintIndex = mutableMapOf<String, Int>()
+    internal fun folderTint(course: Course): Int? = folderTintIndex[course.id]
+    internal fun isLocalFolder(course: Course) = course.id.startsWith(LOCAL_FOLDER)
+    internal var content by mutableStateOf<Map<String, LectureContent>>(emptyMap())
+        private set
+    private var previews by mutableStateOf<Map<String, LectureContent>>(emptyMap())
+    internal val libraryContent get() = previews + content
+    private val prefs by lazy { getSharedPreferences("server", MODE_PRIVATE) }
+    internal val savedApi get() = prefs.getString("api", if (BuildConfig.DEBUG) "http://127.0.0.1:8000" else "").orEmpty()
+    internal val savedAuth get() = prefs.getString("auth", if (BuildConfig.DEBUG) "http://127.0.0.1:3000" else "").orEmpty()
+    private val mic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) startRecording() else message = "Microphone access is needed to record. You can allow it in Android Settings."
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = LectureStore(this)
+        recorder = VoiceRecorder(this, store)
+        micKey = prefs.getString("mic_key", null)
+        showMicReadout = prefs.getBoolean("mic_readout", false)
+        themeMode = prefs.getInt("theme", 0)
+        haptics = prefs.getBoolean("haptics", true)
+        autoProcess = prefs.getBoolean("auto_process", true)
+        store.purgeAllTrashed()
+        lectures = store.list()
+        content = savedContent()
+        loadFolders()
+        enableEdgeToEdge()
+        setContent { RinScreen(this) }
+    }
+
+    fun startRecording() {
+        if (recordingSince != null || busy.isNotEmpty()) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            mic.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (micKey == null) { openMicPicker(startAfter = true); return }
+        message = ""
+        runCatching {
+            val device = micChoices().firstOrNull { it.key == micKey }?.info
+            recordingFolder = currentCourse?.takeIf(::isLocalFolder)?.id.orEmpty()
+            recorder.start(currentCourse?.takeUnless(::isLocalFolder)?.id.orEmpty(), owner(), device) { error ->
+                stopRecording(send = !error)
+                if (error) message = "The microphone was interrupted. Check whether the recording was saved."
+            }
+            recordingSince = SystemClock.elapsedRealtime()
+            // One reader of the recorder's peak meter: it resets on every read, so the orb and the debug readout share this.
+            meterJob?.cancel()
+            meterJob = jobs.launch { while (true) { lastPeak = recorder.peakAmplitude(); delay(33) } }
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            recordingLimit = jobs.launch {
+                delay(25 * 60 * 1000L)
+                stopRecording()
+            }
+        }.onFailure { message = "Could not start the microphone. Check privacy settings and try again." }
+    }
+
+    internal fun recordingAmplitude(): Int = lastPeak
+
+    internal var shortRecording by mutableStateOf<Lecture?>(null)
+        private set
+
+    /** Keeps a short recording: sent like any other if processing is on, otherwise it stays on the phone. */
+    internal fun keepShortRecording() {
+        val lecture = shortRecording ?: return
+        shortRecording = null
+        if (api != null && autoProcess) sendRecording(lecture, lecture.unit.ifBlank { INBOX })
+    }
+
+    internal fun discardShortRecording() {
+        val lecture = shortRecording ?: return
+        shortRecording = null
+        runCatching { store.deletePermanently(lecture.id) }
+        lectures = store.list()
+        message = "Recording discarded."
+    }
+
+    fun stopRecording(send: Boolean = true) {
+        val since = recordingSince ?: return
+        val heldMs = SystemClock.elapsedRealtime() - since
+        recordingSince = null
+        recordingLimit?.cancel()
+        recordingLimit = null
+        meterJob?.cancel()
+        lastPeak = 0
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val saved = runCatching { recorder.stop() }
+        lectures = store.list()
+        var lecture = saved.getOrNull()
+        if (lecture == null) {
+            message = "The recording could not be finalized. Try recording again."
+            return
+        }
+        message = "Saved on this device."
+        // Started inside a folder: it is filed there. Otherwise it goes to the Inbox, to be sorted whenever the student likes.
+        if (recordingFolder.isNotBlank()) {
+            lecture = lecture.copy(folder = recordingFolder).also(store::save)
+            lectures = store.list()
+        }
+        // An accidental tap is not a lecture: the student decides before it is kept or sent.
+        if (send && heldMs < SHORT_RECORDING_MS) { shortRecording = lecture; return }
+        // Processing never waits on a choice: send straight away, to the folder's course or to the Inbox.
+        if (send && api != null && autoProcess) sendRecording(lecture, lecture.unit.ifBlank { INBOX })
+    }
+
+    fun signIn(apiAddress: String, authAddress: String, email: String, password: String) = task("Signing in") {
+        val client = RinApi(apiAddress, authAddress)
+        val user = withContext(Dispatchers.IO) { client.signIn(email.trim(), password) }
+        api = client
+        account = user
+        prefs.edit().putString("api", apiAddress.trim()).putString("auth", authAddress.trim()).apply()
+        accountOpen = false
+        loadPreviews(client)
+        if (prefs.getBoolean(DICTIONARY_STALE, false)) refreshSavedNotes()
+    }
+
+    /** Debug builds only: pair with python-backend/compose.android-dev.yaml. */
+    /** Re-fetches account profile and course list from the server. Called by pull-to-refresh. */
+    internal fun refreshAccount() = task("Refreshing") {
+        val client = api ?: return@task
+        val updated = runCatching { withContext(Dispatchers.IO) { client.account() } }.getOrElse { showToast(ToastKind.Error, "Could not refresh"); return@task }
+        account = updated
+        loadPreviews(client)
+    }
+
+    fun devSignIn(apiAddress: String) = task("Connecting") {
+        check(BuildConfig.DEBUG) { "Dev accounts exist only in debug builds." }
+        val client = RinApi(apiAddress, apiAddress, DEV_STUDENT)
+        val user = withContext(Dispatchers.IO) { client.devAccount() }
+        api = client
+        account = user
+        prefs.edit().putString("api", apiAddress.trim()).apply()
+        accountOpen = false
+        loadPreviews(client)
+    }
+
+    private suspend fun loadPreviews(client: RinApi) {
+        val owner = owner()
+        val mine = lectures.filter { it.submitted && it.owner == owner && it.remoteId.isNotBlank() }
+        if (mine.isEmpty()) { previews = emptyMap(); return }
+        val server = withContext(Dispatchers.IO) { client.transcriptPreviews() }
+        // A finished note the server no longer has was deleted elsewhere, so it goes from this phone too.
+        val gone = mine.filter { it.saved != null && it.remoteId !in server }
+        if (gone.isNotEmpty()) {
+            val ids = gone.map { it.id }.toSet()
+            withContext(Dispatchers.IO) { gone.forEach { store.deletePermanently(it.id) } }
+            lectures = store.list()
+            content = content - ids
+        }
+        // Finished notes are already on the phone; only unfinished lectures take their status from the server.
+        previews = mine.filter { it.saved == null }.mapNotNull { lecture -> server[lecture.remoteId]?.let { lecture.id to it } }.toMap()
+        fetchMissingNotes(client, mine.filter { it.saved == null })
+        // A pull refresh can see a retry or a finished note from another device.
+        content = content.filterNot { (id, item) -> previews[id]?.let { it.status != item.status } == true }
+    }
+
+    private fun loadFolders() {
+        val saved = runCatching { org.json.JSONArray(prefs.getString("folders", "[]")) }.getOrDefault(org.json.JSONArray())
+        for (i in 0 until saved.length()) saved.optJSONObject(i)?.let {
+            val folder = Course(it.getString("id"), it.getString("name"))
+            localFolders += folder
+            folderTintIndex[folder.id] = it.optInt("tint")
+        }
+    }
+
+    private fun saveFolders() {
+        val out = org.json.JSONArray()
+        localFolders.forEach { out.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("tint", folderTintIndex[it.id] ?: 0)) }
+        prefs.edit().putString("folders", out.toString()).apply()
+    }
+
+    internal fun createFolder(name: String, tint: Int) {
+        val folder = Course("$LOCAL_FOLDER${java.util.UUID.randomUUID()}", name)
+        localFolders += folder
+        folderTintIndex[folder.id] = tint
+        saveFolders()
+        showToast(ToastKind.Success)
+    }
+
+    internal fun renameFolder(course: Course, name: String, tint: Int) {
+        val at = localFolders.indexOfFirst { it.id == course.id }
+        if (at >= 0) { localFolders[at] = course.copy(name = name); folderTintIndex[course.id] = tint; saveFolders() }
+        if (currentCourse?.id == course.id) currentCourse = localFolders.getOrNull(at) ?: currentCourse
+        showToast(ToastKind.Success)
+    }
+
+    internal fun folderLectures(course: Course) = lectures.filter { it.folder.ifBlank { it.unit } == course.id }
+
+    internal fun deleteFolder(course: Course) = task("Deleting folder") {
+        if (!isLocalFolder(course) || localFolders.none { it.id == course.id }) return@task
+        val items = folderLectures(course)
+        if (items.any { !visible(it) }) {
+            showToast(ToastKind.Error, "This folder contains notes from another account. Move or delete those notes from that account first.")
+            return@task
+        }
+        deletePermanently(items)
+        localFolders.removeAll { it.id == course.id }
+        folderTintIndex.remove(course.id)
+        saveFolders()
+        if (currentCourse?.id == course.id) currentCourse = null
+        showToast(ToastKind.Success)
+    }
+
+    private suspend fun deletePermanently(items: List<Lecture>) {
+        val uploaded = items.filter { it.remoteId.isNotBlank() }
+        if (uploaded.isNotEmpty()) {
+            val client = api ?: error("Sign in to delete uploaded notes.")
+            val owner = owner()
+            check(uploaded.all { it.owner == owner }) { "Sign in to the original account and server to delete these notes." }
+            try {
+                withContext(Dispatchers.IO) { client.deleteTranscripts(uploaded.map { it.remoteId }) }
+            } catch (error: IOException) {
+                throw IllegalStateException("Server deletion couldn’t be confirmed. All recordings are still on this phone.", error)
+            }
+        }
+        try {
+            withContext(Dispatchers.IO) { items.forEach { store.deletePermanently(it.id) } }
+        } catch (error: IOException) {
+            throw IllegalStateException("Could not finish deleting from this phone. Try again.", error)
+        }
+        val ids = items.map { it.id }.toSet()
+        content = content - ids
+        previews = previews - ids
+        if (selected in ids) selected = null
+    }
+
+    internal fun deleteLecture(lecture: Lecture) {
+        if (busy.isNotBlank() || recordingSince != null) return
+        val current = lectures.firstOrNull { it.id == lecture.id && visible(it) } ?: return
+        if (current.remoteId.isNotBlank()) {
+            task("Deleting note") {
+                deletePermanently(listOf(current))
+                showToast(ToastKind.Success)
+            }
+            return
+        }
+        store.trash(lecture.id)
+        lectures = store.list()
+        if (selected == lecture.id) selected = null
+        showToast(ToastKind.Undo, "Deleted", "Undo") {
+            store.restore(lecture.id)
+            lectures = store.list()
+        }
+        jobs.launch {
+            delay(5600)
+            store.purge(lecture.id)
+        }
+    }
+
+    internal fun moveLecture(lecture: Lecture, course: Course): Boolean {
+        val current = lectures.firstOrNull { it.id == lecture.id && visible(it) } ?: return false
+        if (course !in libraryCourses || busy == "Deleting folder" || busy == "Deleting note") return false
+        if (busy == "Uploading") {
+            showToast(ToastKind.Error, "Wait for the upload to finish before moving this note.")
+            return false
+        }
+        // Once a server lecture exists, keep its course and change only the filing on this phone.
+        val unit = if (!isLocalFolder(course) && !current.submitted && current.remoteId.isBlank()) course.id else current.unit
+        val updated = current.copy(folder = course.id, unit = unit)
+        try {
+            store.save(updated)
+        } catch (_: IOException) {
+            showToast(ToastKind.Error, "Could not move this note. Try again.")
+            return false
+        }
+        lectures = store.list()
+        showToast(ToastKind.Success)
+        return true
+    }
+
+    /** Polls until the lecture is processed, so notes appear on their own. A check mark marks it done. */
+    private val watching = mutableSetOf<String>()
+
+    private fun watch(lecture: Lecture) {
+        val client = api ?: return
+        if (!watching.add(lecture.id)) return
+        jobs.launch {
+            try {
+                repeat(60) {
+                    delay(4000)
+                    if (api !== client || lectures.none { it.id == lecture.id }) return@launch
+                    val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: return@repeat
+                    if (api !== client || lectures.none { it.id == lecture.id }) return@launch
+                    content = content + (lecture.id to result)
+                    remember(lecture.id, result)
+                    if (result.status == "done" || result.status == "failed") {
+                        showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
+                        return@launch
+                    }
+                }
+            } finally {
+                watching.remove(lecture.id)
+            }
+        }
+    }
+
+    fun signOut() {
+        if (busy.isNotBlank()) return
+        api = null
+        account = null
+        currentCourse = null
+        selected = null
+        content = savedContent()
+        previews = emptyMap()
+        corrections = emptyList()
+        accountOpen = false
+        message = "Signed out. Recordings stay on this device."
+    }
+
+    internal fun openLecture(lecture: Lecture) {
+        selected = lecture.id
+        // Fetched again whenever the phone has no saved copy, so corrections reach notes saved before they were made.
+        val saved = lectures.firstOrNull { it.id == lecture.id }?.saved
+        if (lecture.submitted && owner() == lecture.owner && saved?.isComplete != true) {
+            refresh(lecture)
+            if (content[lecture.id]?.status != "done") watch(lecture)
+        }
+    }
+
+    internal fun sendRecording(lecture: Lecture, course: String) = task("Uploading") {
+        uploadingLectureId = lecture.id
+        val client = api ?: error("Sign in to send the recording.")
+        val owner = owner()
+        require(lecture.owner.isBlank() || lecture.owner == owner) { "Sign in to the original account and server to send this recording." }
+        require(lecture.unit.isBlank() || lecture.unit == course) { "This recording already belongs to a different course." }
+        var updated = lecture.copy(owner = owner, unit = course)
+        withContext(Dispatchers.IO) {
+            store.save(updated)
+            if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
+            if (updated.remoteId.isBlank()) {
+                updated = updated.copy(remoteId = client.createLecture(course))
+                store.save(updated)
+            }
+            client.sendLecture(updated.remoteId, store.audio(updated.id))
+            updated = updated.copy(submitted = true)
+            store.save(updated)
+        }
+        if (course == INBOX) account = account?.let { user -> if (user.courses.any { it.id == INBOX }) user else user.copy(courses = user.courses + Course(INBOX, "Inbox")) }
+        message = "Upload accepted. Rin is processing the lecture."
+        watch(updated)
+    }
+
+    internal fun refresh(lecture: Lecture) = task("Checking for notes") {
+        val client = api ?: error("Sign in to check the lecture.")
+        require(lecture.owner == owner()) { "Sign in to the original account and server to check this lecture." }
+        val result = withContext(Dispatchers.IO) { client.content(lecture.remoteId) }
+        content = content + (lecture.id to result)
+        remember(lecture.id, result)
+    }
+
+    internal fun retryNotes(lecture: Lecture) = task("Retrying notes") {
+        val client = api ?: return@task
+        val result = content[lecture.id] ?: return@task
+        if (lecture.owner != owner() || !result.canRetryNotes) return@task
+        withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        content = content + (lecture.id to result.copy(status = "queued", canRetryNotes = false))
+        watch(lecture)
+    }
+
+    internal suspend fun activityDurations(items: List<Lecture>): Map<String, Long?> = withContext(Dispatchers.IO) {
+        items.associate { it.id to store.durationMs(it.id) }
+    }
+
+    internal suspend fun activityContent(lecture: Lecture): LectureContent? {
+        val client = api ?: return null
+        if (!lecture.submitted || lecture.owner != owner()) return null
+        lectures.firstOrNull { it.id == lecture.id }?.saved?.takeIf { it.isComplete }?.let { return it }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { client.content(lecture.remoteId) }.getOrNull()
+        }
+        val fresh = result.takeIf { api === client && lecture.owner == owner() } ?: return null
+        content = content + (lecture.id to fresh)
+        remember(lecture.id, fresh)
+        return fresh
+    }
+
+    private fun savedContent() = lectures.mapNotNull { lecture -> lecture.saved?.let { lecture.id to it } }.toMap()
+
+    /** A finished note is written to the phone, so it is never fetched from the server again. */
+    private fun remember(id: String, result: LectureContent) {
+        if (!result.isComplete) return
+        val current = lectures.firstOrNull { it.id == id } ?: return
+        val updated = current.copy(saved = result)
+        runCatching { store.save(updated) }.onSuccess { lectures = lectures.map { if (it.id == id) updated else it } }
+    }
+
+    internal fun visible(lecture: Lecture) = lecture.owner.isBlank() || lecture.owner == owner()
+
+    internal var corrections by mutableStateOf(emptyList<Correction>())
+        private set
+
+    internal fun loadCorrections() = task("Loading dictionary") {
+        val client = api ?: return@task
+        corrections = withContext(Dispatchers.IO) { client.corrections() }
+    }
+
+    internal fun saveCorrection(wrong: String, right: String) = task("Saving correction") {
+        val client = api ?: error("Sign in to save corrections.")
+        val saved = withContext(Dispatchers.IO) { client.addCorrection(wrong.trim(), right.trim()) }
+        corrections = corrections.filterNot { it.id == saved.id || it.wrong.equals(saved.wrong, ignoreCase = true) } + saved
+        dictionaryChanged()
+        showToast(ToastKind.Success)
+    }
+
+    internal fun removeCorrection(correction: Correction) = task("Removing correction") {
+        val client = api ?: error("Sign in to remove corrections.")
+        withContext(Dispatchers.IO) { client.deleteCorrection(correction.id) }
+        corrections = corrections - correction
+        dictionaryChanged()
+        showToast(ToastKind.Success)
+    }
+
+    /** A lecture with no saved copy is fetched once, so its card shows its notes. A finished note is then saved and never fetched again. */
+    private fun fetchMissingNotes(client: RinApi, pending: List<Lecture>) {
+        if (pending.isEmpty()) return
+        jobs.launch {
+            for (lecture in pending) {
+                val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: continue
+                if (api !== client) return@launch
+                content = content + (lecture.id to result)
+                remember(lecture.id, result)
+            }
+        }
+    }
+
+    /** A correction changed how notes read, so every saved note is fetched again and replaced in place. Cards keep their text meanwhile. */
+    private fun dictionaryChanged() {
+        prefs.edit().putBoolean(DICTIONARY_STALE, true).apply()
+        refreshSavedNotes()
+    }
+
+    /** Runs now when signed in, or at the next sign-in. The flag stays set until every saved note has been fetched. */
+    private fun refreshSavedNotes() {
+        val client = api ?: return
+        val owner = owner()
+        val targets = lectures.filter { it.saved != null && it.owner == owner && it.remoteId.isNotBlank() }
+        if (targets.isEmpty()) { prefs.edit().putBoolean(DICTIONARY_STALE, false).apply(); return }
+        jobs.launch {
+            for (lecture in targets) {
+                val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: return@launch
+                if (api !== client) return@launch
+                content = content + (lecture.id to result)
+                remember(lecture.id, result)
+            }
+            prefs.edit().putBoolean(DICTIONARY_STALE, false).apply()
+        }
+    }
+
+    private fun owner(): String = account?.let { "${api?.identity}|${it.id}" }.orEmpty()
+
+    private fun task(label: String, action: suspend () -> Unit) {
+        if (busy.isNotBlank() || recordingSince != null) return
+        busy = label
+        message = ""
+        jobs.launch {
+            try {
+                action()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: IOException) {
+                message = "Could not reach the server or complete the transfer. Check the connection and try again."
+            } catch (error: IllegalArgumentException) {
+                message = error.message ?: "Check your settings and try again."
+            } catch (error: IllegalStateException) {
+                message = error.message ?: "Could not complete this action. Try again."
+            } catch (_: Exception) {
+                message = "Could not complete this action. Check the server settings and try again."
+            } finally {
+                lectures = store.list()
+                uploadingLectureId = null
+                busy = ""
+            }
+        }
+    }
+
+    override fun onStop() {
+        // A foreground-only recorder cannot continue capturing after the app is hidden.
+        stopRecording(send = false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        jobs.cancel()
+        super.onDestroy()
+    }
+}
