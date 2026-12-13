@@ -23,7 +23,7 @@ def finish(transcript_id: str, seq: int, duration_ms: int, rows: list[dict]) -> 
 
 with test_db():
     open_db()
-    add_unit("CSC 2101", "Data Structures")
+    add_unit(settings.DEV_STUDENT_ID, "CSC 2101", "Data Structures")
     transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
     assert add_transcript("NOPE 0000", settings.DEV_STUDENT_ID) is None  # unknown unit

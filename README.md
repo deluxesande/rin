@@ -91,6 +91,8 @@ Backend checks run with `sh tests/run_all.sh` from `python-backend/`. Android em
 - Backend endpoints and processing behaviour. [API reference](python-backend/API.md)
 - Product purpose, users, and evaluation. [Product](PRODUCT.md)
 - Terms used in the project. [Glossary](GLOSSARY.md)
+- Final-year project proposal. [Proposal](docs/final-year-project.md)
+- Initial transcription results. [Accuracy pilot](docs/transcription-accuracy.md)
 
 ## Context
 

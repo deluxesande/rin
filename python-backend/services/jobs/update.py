@@ -3,7 +3,7 @@ from datetime import timedelta
 from sqlalchemy import case, func, select, update
 
 from services.db.engine import connection
-from services.db.models import Job
+from services.db.models import Job, Transcript
 from services.jobs.add import add_chunks
 from services.notes.add import add_transcript_chunks
 from services.transcripts.update import rebuild_transcript
@@ -42,6 +42,8 @@ def claim_job(kind: str = "audio") -> dict | None:
 def finish_audio_job(job_id: str, transcript_id: str, seq: int, duration_ms: int, rows: list[dict]) -> None:
     # One transaction: the chunks, the lecture text and the job's status change together or not at all
     with connection() as db:
+        # Serialize completion before writing rows that reference the lecture or its jobs.
+        db.execute(select(Transcript.id).where(Transcript.id == transcript_id).with_for_update(key_share=True))
         # 1. Chunk rows and their text as note chunks
         add_chunks(db, job_id, rows)
         add_transcript_chunks(db, transcript_id, seq, rows)

@@ -1,8 +1,20 @@
+from unittest.mock import patch
+
+from pydub import AudioSegment
 from pydub.generators import WhiteNoise
 
 import settings
 from services.ai import transcription
 from services.audio.chunking import SAMPLE_RATE
+
+# Keep completed speech before pauses, in order, then append the final speech.
+audio = AudioSegment.silent(duration=4000, frame_rate=SAMPLE_RATE)
+with patch.object(transcription, "model"), patch.object(transcription, "KaldiRecognizer") as recognizer:
+    decoder = recognizer.return_value
+    decoder.AcceptWaveform.side_effect = [False, True, True, False]
+    decoder.Result.side_effect = ['{"text": "first phrase"}', '{"text": ""}']
+    decoder.FinalResult.return_value = '{"text": "last phrase"}'
+    assert transcription.transcribe(audio) == "first phrase last phrase"
 
 # Needs the model folder from settings (models/vosk-model-small-en-us-0.15): see PROGRESS.md
 transcription.check_config()
