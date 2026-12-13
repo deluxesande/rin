@@ -1,0 +1,838 @@
+{
+  "benchmark_commit": "9fadd23b2bbbc9ccdeda910222a80bb54a64c33f",
+  "host_cpu": "AMD Ryzen 7 PRO 2700U",
+  "postgres_image": "pgvector/pgvector:pg17",
+  "minio_image": "pgsty/minio:RELEASE.2026-08-04T00-00-00Z",
+  "ffmpeg_version": "n9.0.2",
+  "vosk_model": "vosk-model-small-en-us-0.15",
+  "service_memory_max_bytes": 4294967296,
+  "service_swap_max_bytes": 0,
+  "separate_postgres_and_minio_budget": true,
+  "runs": [
+    {
+      "mode": "mixed",
+      "workers": 2,
+      "worker_roles": [
+        "mixed",
+        "mixed"
+      ],
+      "lectures": 3,
+      "fixture_sha256": [
+        "6b5b413c25b98988f9f872aac2fd71244d3a15d129d2a70748c0be60d6f4116f",
+        "c61eaa17ba582e57736309faea428229eee3da91369c1a270f311e3ffc4e15d5",
+        "effe542720bfc6a809cab781513ea85a23641493f8e8261117463e33c8f4e33e",
+        "496b0015be030f13eb7805a980bb7a9808b62597feed1fa691b617b27d6c3096"
+      ],
+      "segment_interval_seconds": 8.0,
+      "tail_delay_seconds": 2,
+      "fault_injection": false,
+      "gemini_stub_seconds_per_call": 0.25,
+      "observation_poll_seconds": 0.25,
+      "cpu_affinity_count": 2,
+      "cpu_affinity": [
+        0,
+        2
+      ],
+      "paper_offsets_seconds": [
+        0,
+        3.0,
+        7.0,
+        12.0,
+        19.0,
+        27.0,
+        37.0,
+        48.0,
+        59.0
+      ],
+      "paper_wait_target_seconds": 2.0,
+      "borrow_grace_seconds": 2.0,
+      "metrics": {
+        "transcript_ready_after_recording": {
+          "samples_seconds": [
+            32.073,
+            22.148,
+            25.974
+          ],
+          "p50": 25.974,
+          "p95": 32.073
+        },
+        "notes_ready_after_recording": {
+          "samples_seconds": [
+            22.913,
+            26.993,
+            32.583
+          ],
+          "p50": 26.993,
+          "p95": 32.583
+        },
+        "notes_queue_wait": {
+          "samples_seconds": [
+            0.046,
+            0.61,
+            0.044
+          ],
+          "p50": 0.046,
+          "p95": 0.61
+        },
+        "audio_minutes": 7.003,
+        "backlog_drain_after_last_upload_seconds": 0.817,
+        "recovered_audio_attempts": null,
+        "paper_queue_wait": {
+          "samples_seconds": [
+            11.07,
+            9.327,
+            9.977,
+            9.942,
+            3.076,
+            0.983,
+            1.63,
+            0.482,
+            0.236
+          ],
+          "p50": 3.076,
+          "p95": 11.07
+        },
+        "papers_over_target": 5,
+        "paper_submitted_after_start_seconds": [
+          1.315,
+          4.257,
+          8.257,
+          13.254,
+          20.262,
+          28.303,
+          38.259,
+          49.249,
+          60.261
+        ],
+        "audio_submitted_after_start_seconds": [
+          [
+            0.148,
+            0.128,
+            0.149
+          ],
+          [
+            8.088,
+            8.086,
+            8.058
+          ],
+          [
+            16.069,
+            16.096,
+            16.091
+          ],
+          [
+            26.362,
+            26.361,
+            26.356
+          ]
+        ],
+        "papers_submitted_during_observed_notes_work": 0,
+        "jobs_completed": {
+          "audio": 12,
+          "paper": 9,
+          "text": 3
+        },
+        "retries": 0,
+        "burst_audio_hours_per_wall_hour": 7.493,
+        "paced_audio_hours_per_wall_hour": 7.293,
+        "paced_window_seconds": 24.0,
+        "borrowed_audio_jobs": 0
+      },
+      "service": {
+        "runtime_seconds": 71.757,
+        "cpu_seconds": 107.183,
+        "cpu_seconds_per_audio_hour": 918.318,
+        "memory_peak_mib": 772.3
+      },
+      "pair": "2a"
+    },
+    {
+      "mode": "dedicated",
+      "workers": 3,
+      "worker_roles": [
+        "audio",
+        "audio",
+        "non-audio"
+      ],
+      "lectures": 3,
+      "fixture_sha256": [
+        "6b5b413c25b98988f9f872aac2fd71244d3a15d129d2a70748c0be60d6f4116f",
+        "c61eaa17ba582e57736309faea428229eee3da91369c1a270f311e3ffc4e15d5",
+        "effe542720bfc6a809cab781513ea85a23641493f8e8261117463e33c8f4e33e",
+        "496b0015be030f13eb7805a980bb7a9808b62597feed1fa691b617b27d6c3096"
+      ],
+      "segment_interval_seconds": 8.0,
+      "tail_delay_seconds": 2,
+      "fault_injection": false,
+      "gemini_stub_seconds_per_call": 0.25,
+      "observation_poll_seconds": 0.25,
+      "cpu_affinity_count": 2,
+      "cpu_affinity": [
+        0,
+        2
+      ],
+      "paper_offsets_seconds": [
+        0,
+        3.0,
+        7.0,
+        12.0,
+        19.0,
+        27.0,
+        37.0,
+        48.0,
+        59.0
+      ],
+      "paper_wait_target_seconds": 2.0,
+      "borrow_grace_seconds": 2.0,
+      "metrics": {
+        "transcript_ready_after_recording": {
+          "samples_seconds": [
+            20.527,
+            15.703,
+            24.337
+          ],
+          "p50": 20.527,
+          "p95": 24.337
+        },
+        "notes_ready_after_recording": {
+          "samples_seconds": [
+            17.232,
+            21.797,
+            25.351
+          ],
+          "p50": 21.797,
+          "p95": 25.351
+        },
+        "notes_queue_wait": {
+          "samples_seconds": [
+            0.872,
+            0.825,
+            0.601
+          ],
+          "p50": 0.825,
+          "p95": 0.872
+        },
+        "audio_minutes": 7.003,
+        "backlog_drain_after_last_upload_seconds": 0.808,
+        "recovered_audio_attempts": null,
+        "paper_queue_wait": {
+          "samples_seconds": [
+            0.261,
+            0.982,
+            0.601,
+            0.204,
+            0.85,
+            0.521,
+            0.178,
+            0.571,
+            0.209
+          ],
+          "p50": 0.521,
+          "p95": 0.982
+        },
+        "papers_over_target": 0,
+        "paper_submitted_after_start_seconds": [
+          0.834,
+          3.782,
+          7.761,
+          12.761,
+          19.763,
+          27.753,
+          37.753,
+          48.759,
+          59.759
+        ],
+        "audio_submitted_after_start_seconds": [
+          [
+            0.134,
+            0.15,
+            0.152
+          ],
+          [
+            8.092,
+            8.061,
+            8.091
+          ],
+          [
+            16.101,
+            16.071,
+            16.1
+          ],
+          [
+            26.173,
+            26.179,
+            26.181
+          ]
+        ],
+        "papers_submitted_during_observed_notes_work": 0,
+        "jobs_completed": {
+          "audio": 12,
+          "paper": 9,
+          "text": 3
+        },
+        "retries": 0,
+        "burst_audio_hours_per_wall_hour": 8.692,
+        "paced_audio_hours_per_wall_hour": 7.293,
+        "paced_window_seconds": 24.0,
+        "borrowed_audio_jobs": 0
+      },
+      "service": {
+        "runtime_seconds": 73.92699999999999,
+        "cpu_seconds": 103.294,
+        "cpu_seconds_per_audio_hour": 884.998,
+        "memory_peak_mib": 862.4
+      },
+      "pair": "2a"
+    },
+    {
+      "mode": "dedicated",
+      "workers": 3,
+      "worker_roles": [
+        "audio",
+        "audio",
+        "non-audio"
+      ],
+      "lectures": 3,
+      "fixture_sha256": [
+        "6b5b413c25b98988f9f872aac2fd71244d3a15d129d2a70748c0be60d6f4116f",
+        "c61eaa17ba582e57736309faea428229eee3da91369c1a270f311e3ffc4e15d5",
+        "effe542720bfc6a809cab781513ea85a23641493f8e8261117463e33c8f4e33e",
+        "496b0015be030f13eb7805a980bb7a9808b62597feed1fa691b617b27d6c3096"
+      ],
+      "segment_interval_seconds": 8.0,
+      "tail_delay_seconds": 2,
+      "fault_injection": false,
+      "gemini_stub_seconds_per_call": 0.25,
+      "observation_poll_seconds": 0.25,
+      "cpu_affinity_count": 2,
+      "cpu_affinity": [
+        0,
+        2
+      ],
+      "paper_offsets_seconds": [
+        0,
+        3.0,
+        7.0,
+        12.0,
+        19.0,
+        27.0,
+        37.0,
+        48.0,
+        59.0
+      ],
+      "paper_wait_target_seconds": 2.0,
+      "borrow_grace_seconds": 2.0,
+      "metrics": {
+        "transcript_ready_after_recording": {
+          "samples_seconds": [
+            27.721,
+            18.062,
+            22.892
+          ],
+          "p50": 22.892,
+          "p95": 27.721
+        },
+        "notes_ready_after_recording": {
+          "samples_seconds": [
+            29.242,
+            19.33,
+            23.907
+          ],
+          "p50": 23.907,
+          "p95": 29.242
+        },
+        "notes_queue_wait": {
+          "samples_seconds": [
+            0.933,
+            0.805,
+            0.617
+          ],
+          "p50": 0.805,
+          "p95": 0.933
+        },
+        "audio_minutes": 7.003,
+        "backlog_drain_after_last_upload_seconds": 1.072,
+        "recovered_audio_attempts": null,
+        "paper_queue_wait": {
+          "samples_seconds": [
+            0.287,
+            1.003,
+            0.6,
+            0.223,
+            0.888,
+            0.593,
+            0.281,
+            0.1,
+            0.331
+          ],
+          "p50": 0.331,
+          "p95": 1.003
+        },
+        "papers_over_target": 0,
+        "paper_submitted_after_start_seconds": [
+          0.808,
+          3.776,
+          7.77,
+          12.773,
+          19.768,
+          27.77,
+          37.765,
+          48.77,
+          59.766
+        ],
+        "audio_submitted_after_start_seconds": [
+          [
+            0.156,
+            0.136,
+            0.155
+          ],
+          [
+            8.093,
+            8.09,
+            8.06
+          ],
+          [
+            16.057,
+            16.073,
+            16.079
+          ],
+          [
+            26.304,
+            26.306,
+            26.297
+          ]
+        ],
+        "papers_submitted_during_observed_notes_work": 0,
+        "jobs_completed": {
+          "audio": 12,
+          "paper": 9,
+          "text": 3
+        },
+        "retries": 0,
+        "burst_audio_hours_per_wall_hour": 8.124,
+        "paced_audio_hours_per_wall_hour": 7.293,
+        "paced_window_seconds": 24.0,
+        "borrowed_audio_jobs": 0
+      },
+      "service": {
+        "runtime_seconds": 74.77,
+        "cpu_seconds": 108.948,
+        "cpu_seconds_per_audio_hour": 933.44,
+        "memory_peak_mib": 874.1
+      },
+      "pair": "2b"
+    },
+    {
+      "mode": "mixed",
+      "workers": 2,
+      "worker_roles": [
+        "mixed",
+        "mixed"
+      ],
+      "lectures": 3,
+      "fixture_sha256": [
+        "6b5b413c25b98988f9f872aac2fd71244d3a15d129d2a70748c0be60d6f4116f",
+        "c61eaa17ba582e57736309faea428229eee3da91369c1a270f311e3ffc4e15d5",
+        "effe542720bfc6a809cab781513ea85a23641493f8e8261117463e33c8f4e33e",
+        "496b0015be030f13eb7805a980bb7a9808b62597feed1fa691b617b27d6c3096"
+      ],
+      "segment_interval_seconds": 8.0,
+      "tail_delay_seconds": 2,
+      "fault_injection": false,
+      "gemini_stub_seconds_per_call": 0.25,
+      "observation_poll_seconds": 0.25,
+      "cpu_affinity_count": 2,
+      "cpu_affinity": [
+        0,
+        2
+      ],
+      "paper_offsets_seconds": [
+        0,
+        3.0,
+        7.0,
+        12.0,
+        19.0,
+        27.0,
+        37.0,
+        48.0,
+        59.0
+      ],
+      "paper_wait_target_seconds": 2.0,
+      "borrow_grace_seconds": 2.0,
+      "metrics": {
+        "transcript_ready_after_recording": {
+          "samples_seconds": [
+            29.896,
+            24.305,
+            34.234
+          ],
+          "p50": 29.896,
+          "p95": 34.234
+        },
+        "notes_ready_after_recording": {
+          "samples_seconds": [
+            25.069,
+            31.183,
+            34.996
+          ],
+          "p50": 31.183,
+          "p95": 34.996
+        },
+        "notes_queue_wait": {
+          "samples_seconds": [
+            0.044,
+            0.662,
+            0.036
+          ],
+          "p50": 0.044,
+          "p95": 0.662
+        },
+        "audio_minutes": 7.003,
+        "backlog_drain_after_last_upload_seconds": 1.073,
+        "recovered_audio_attempts": null,
+        "paper_queue_wait": {
+          "samples_seconds": [
+            13.373,
+            10.508,
+            12.576,
+            13.285,
+            9.895,
+            2.983,
+            0.059,
+            4.51,
+            0.514
+          ],
+          "p50": 9.895,
+          "p95": 13.373
+        },
+        "papers_over_target": 7,
+        "paper_submitted_after_start_seconds": [
+          1.38,
+          4.32,
+          8.304,
+          13.294,
+          20.294,
+          28.409,
+          38.304,
+          49.293,
+          60.296
+        ],
+        "audio_submitted_after_start_seconds": [
+          [
+            0.152,
+            0.154,
+            0.152
+          ],
+          [
+            8.126,
+            8.096,
+            8.121
+          ],
+          [
+            16.233,
+            16.2,
+            16.19
+          ],
+          [
+            26.267,
+            26.253,
+            26.261
+          ]
+        ],
+        "papers_submitted_during_observed_notes_work": 0,
+        "jobs_completed": {
+          "audio": 12,
+          "paper": 9,
+          "text": 3
+        },
+        "retries": 0,
+        "burst_audio_hours_per_wall_hour": 7.215,
+        "paced_audio_hours_per_wall_hour": 4.376,
+        "paced_window_seconds": 24.0,
+        "borrowed_audio_jobs": 0
+      },
+      "service": {
+        "runtime_seconds": 73.478,
+        "cpu_seconds": 114.681,
+        "cpu_seconds_per_audio_hour": 982.559,
+        "memory_peak_mib": 762.0
+      },
+      "pair": "2b"
+    },
+    {
+      "mode": "mixed",
+      "workers": 2,
+      "worker_roles": [
+        "mixed",
+        "mixed"
+      ],
+      "lectures": 3,
+      "fixture_sha256": [
+        "6b5b413c25b98988f9f872aac2fd71244d3a15d129d2a70748c0be60d6f4116f",
+        "c61eaa17ba582e57736309faea428229eee3da91369c1a270f311e3ffc4e15d5",
+        "effe542720bfc6a809cab781513ea85a23641493f8e8261117463e33c8f4e33e",
+        "496b0015be030f13eb7805a980bb7a9808b62597feed1fa691b617b27d6c3096"
+      ],
+      "segment_interval_seconds": 8.0,
+      "tail_delay_seconds": 2,
+      "fault_injection": false,
+      "gemini_stub_seconds_per_call": 0.25,
+      "observation_poll_seconds": 0.25,
+      "cpu_affinity_count": 2,
+      "cpu_affinity": [
+        0,
+        2
+      ],
+      "paper_offsets_seconds": [
+        0,
+        3.0,
+        7.0,
+        12.0,
+        19.0,
+        27.0,
+        37.0,
+        48.0,
+        59.0
+      ],
+      "paper_wait_target_seconds": 2.0,
+      "borrow_grace_seconds": 2.0,
+      "metrics": {
+        "transcript_ready_after_recording": {
+          "samples_seconds": [
+            27.574,
+            38.557,
+            26.301
+          ],
+          "p50": 27.574,
+          "p95": 38.557
+        },
+        "notes_ready_after_recording": {
+          "samples_seconds": [
+            27.574,
+            28.35,
+            39.171
+          ],
+          "p50": 28.35,
+          "p95": 39.171
+        },
+        "notes_queue_wait": {
+          "samples_seconds": [
+            0.657,
+            0.043,
+            0.037
+          ],
+          "p50": 0.043,
+          "p95": 0.657
+        },
+        "audio_minutes": 7.003,
+        "backlog_drain_after_last_upload_seconds": 2.872,
+        "recovered_audio_attempts": null,
+        "paper_queue_wait": {
+          "samples_seconds": [
+            11.412,
+            8.826,
+            10.621,
+            10.098,
+            3.693,
+            0.772,
+            1.108,
+            0.94,
+            1.017
+          ],
+          "p50": 3.693,
+          "p95": 11.412
+        },
+        "papers_over_target": 5,
+        "paper_submitted_after_start_seconds": [
+          1.341,
+          4.288,
+          8.289,
+          13.289,
+          20.282,
+          28.301,
+          38.286,
+          49.298,
+          60.299
+        ],
+        "audio_submitted_after_start_seconds": [
+          [
+            0.16,
+            0.159,
+            0.159
+          ],
+          [
+            8.099,
+            8.101,
+            8.087
+          ],
+          [
+            16.131,
+            16.134,
+            16.136
+          ],
+          [
+            26.203,
+            26.197,
+            26.203
+          ]
+        ],
+        "papers_submitted_during_observed_notes_work": 0,
+        "jobs_completed": {
+          "audio": 12,
+          "paper": 9,
+          "text": 3
+        },
+        "retries": 0,
+        "burst_audio_hours_per_wall_hour": 6.717,
+        "paced_audio_hours_per_wall_hour": 5.835,
+        "paced_window_seconds": 24.0,
+        "borrowed_audio_jobs": 0
+      },
+      "service": {
+        "runtime_seconds": 73.989,
+        "cpu_seconds": 115.114,
+        "cpu_seconds_per_audio_hour": 986.269,
+        "memory_peak_mib": 779.8
+      },
+      "pair": "2c"
+    },
+    {
+      "mode": "dedicated",
+      "workers": 3,
+      "worker_roles": [
+        "audio",
+        "audio",
+        "non-audio"
+      ],
+      "lectures": 3,
+      "fixture_sha256": [
+        "6b5b413c25b98988f9f872aac2fd71244d3a15d129d2a70748c0be60d6f4116f",
+        "c61eaa17ba582e57736309faea428229eee3da91369c1a270f311e3ffc4e15d5",
+        "effe542720bfc6a809cab781513ea85a23641493f8e8261117463e33c8f4e33e",
+        "496b0015be030f13eb7805a980bb7a9808b62597feed1fa691b617b27d6c3096"
+      ],
+      "segment_interval_seconds": 8.0,
+      "tail_delay_seconds": 2,
+      "fault_injection": false,
+      "gemini_stub_seconds_per_call": 0.25,
+      "observation_poll_seconds": 0.25,
+      "cpu_affinity_count": 2,
+      "cpu_affinity": [
+        0,
+        2
+      ],
+      "paper_offsets_seconds": [
+        0,
+        3.0,
+        7.0,
+        12.0,
+        19.0,
+        27.0,
+        37.0,
+        48.0,
+        59.0
+      ],
+      "paper_wait_target_seconds": 2.0,
+      "borrow_grace_seconds": 2.0,
+      "metrics": {
+        "transcript_ready_after_recording": {
+          "samples_seconds": [
+            16.753,
+            21.575,
+            25.664
+          ],
+          "p50": 21.575,
+          "p95": 25.664
+        },
+        "notes_ready_after_recording": {
+          "samples_seconds": [
+            18.272,
+            22.852,
+            27.187
+          ],
+          "p50": 22.852,
+          "p95": 27.187
+        },
+        "notes_queue_wait": {
+          "samples_seconds": [
+            1.048,
+            0.74,
+            0.884
+          ],
+          "p50": 0.884,
+          "p95": 1.048
+        },
+        "audio_minutes": 7.003,
+        "backlog_drain_after_last_upload_seconds": 0.809,
+        "recovered_audio_attempts": null,
+        "paper_queue_wait": {
+          "samples_seconds": [
+            0.058,
+            0.734,
+            0.342,
+            0.984,
+            0.625,
+            0.279,
+            0.985,
+            0.857,
+            0.092
+          ],
+          "p50": 0.625,
+          "p95": 0.985
+        },
+        "papers_over_target": 0,
+        "paper_submitted_after_start_seconds": [
+          1.046,
+          4.045,
+          8.044,
+          13.024,
+          20.021,
+          28.019,
+          38.029,
+          49.033,
+          60.02
+        ],
+        "audio_submitted_after_start_seconds": [
+          [
+            0.158,
+            0.141,
+            0.158
+          ],
+          [
+            8.116,
+            8.115,
+            8.081
+          ],
+          [
+            16.089,
+            16.109,
+            16.111
+          ],
+          [
+            26.168,
+            26.182,
+            26.178
+          ]
+        ],
+        "papers_submitted_during_observed_notes_work": 0,
+        "jobs_completed": {
+          "audio": 12,
+          "paper": 9,
+          "text": 3
+        },
+        "retries": 0,
+        "burst_audio_hours_per_wall_hour": 8.46,
+        "paced_audio_hours_per_wall_hour": 7.293,
+        "paced_window_seconds": 24.0,
+        "borrowed_audio_jobs": 0
+      },
+      "service": {
+        "runtime_seconds": 75.63,
+        "cpu_seconds": 107.292,
+        "cpu_seconds_per_audio_hour": 919.252,
+        "memory_peak_mib": 868.6
+      },
+      "pair": "2c"
+    }
+  ]
+}
