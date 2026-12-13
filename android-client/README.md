@@ -35,7 +35,9 @@ Run `python3 tools/smoke_server.py` from `android-client/` and install the debug
 
 ## Deleting a folder
 
-Confirming **Delete folder** permanently removes the folder and its notes and audio. Nothing is moved to Inbox. For uploaded notes, Android waits for the server to accept deletion before removing local files. If the request fails or a note is processing, retry later; the files stay on this phone. This action applies to local folders only; it does not delete a server course.
+**Delete folder** permanently removes a local folder and its notes and audio. It does not delete a server course or move recordings to Inbox.
+
+For recordings with a server transcript, Android requests deletion in batches of up to 100 before removing the local files. If a batch fails, retry later. Earlier batches may already have succeeded, and an account refresh can remove finished local copies whose server transcripts were deleted.
 
 ## Activity
 
