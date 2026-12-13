@@ -91,11 +91,19 @@ Backend checks run with `sh tests/run_all.sh` from `python-backend/`. Android em
 - Backend endpoints and processing behaviour. [API reference](python-backend/API.md)
 - Product purpose, users, and evaluation. [Product](PRODUCT.md)
 - Terms used in the project. [Glossary](GLOSSARY.md)
+- Final-year project proposal. [Proposal](docs/final-year-project.md)
+- Initial transcription results. [Accuracy pilot](docs/transcription-accuracy.md)
 
-## Context
+## Final-year project
 
-Rin is a BSc Computer Science final-year project at Chuka University, investigating noise-robust, CPU-only transcription of study recordings and how students find lecture explanations while revising.
+Rin is a BSc Computer Science final-year project at Chuka University. The project uses Rin's audio pipeline to investigate noise-robust, CPU-only transcription for study recordings.
+
+Background noise and long pauses can make a speech recognizer insert or repeat words, while aggressive speech detection can drop quiet speech. The project will compare Rin's WebRTC voice activity detector with a lightweight alternative such as Silero VAD. Both variants will use the same local Whisper model and CPU budget.
+
+The [transcription pilot](docs/transcription-accuracy.md) found 46.8% word error rate on a quiet AMI meeting excerpt and 238.7% on a noisy version of the same excerpt. The noisy run inserted 93 words against a 62-word reference. The proposed benchmark will test whether changing the detector reduces insertions across held-out recordings while preserving quiet speech and keeping processing time practical.
+
+The [audio chunker](python-backend/services/audio/chunking.py) handles noise reduction and speech segmentation. The current application uses local Vosk transcription; the Whisper-based detector comparison is planned. The research question, datasets, evaluation method, and deliverables are in the [project proposal](docs/final-year-project.md).
 
 ## License
 
-The source is visible for evaluation only. Use, copying, modification, and distribution require written permission. See [LICENSE](LICENSE).
+The source is visible for evaluation only. Use, copying, modification, and distribution require written permission. See [LICENSE](LICENSE). Third-party datasets and dependencies retain their own licenses.

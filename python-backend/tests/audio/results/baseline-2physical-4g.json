@@ -1,0 +1,188 @@
+{
+  "model": "offline Vosk",
+  "runs_per_case": 3,
+  "peak_python_rss_kib": 475212,
+  "max_ffmpeg_child_rss_kib": 475212,
+  "cases": [
+    {
+      "audio": "quiet-10m.m4a",
+      "runs": [
+        {
+          "duration_ms": 600000,
+          "chunks": 20,
+          "speech_ms": 527070,
+          "output_bytes": 1458876,
+          "chunk_seconds": 2.7742,
+          "ffmpeg_pass_seconds": [
+            0.4835,
+            2.1036
+          ],
+          "encode_seconds": 12.429,
+          "transcribe_seconds": 198.7598,
+          "total_seconds": 213.963,
+          "cpu_seconds": 199.9464,
+          "cpu_cores_used": 0.93,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.4941
+        },
+        {
+          "duration_ms": 600000,
+          "chunks": 20,
+          "speech_ms": 527070,
+          "output_bytes": 1458876,
+          "chunk_seconds": 9.1174,
+          "ffmpeg_pass_seconds": [
+            0.8248,
+            7.8096
+          ],
+          "encode_seconds": 12.2537,
+          "transcribe_seconds": 139.9632,
+          "total_seconds": 161.3343,
+          "cpu_seconds": 164.2335,
+          "cpu_cores_used": 1.02,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.4924
+        },
+        {
+          "duration_ms": 600000,
+          "chunks": 20,
+          "speech_ms": 527070,
+          "output_bytes": 1458876,
+          "chunk_seconds": 3.6453,
+          "ffmpeg_pass_seconds": [
+            0.5604,
+            2.7685
+          ],
+          "encode_seconds": 6.323,
+          "transcribe_seconds": 102.2101,
+          "total_seconds": 112.1783,
+          "cpu_seconds": 116.9752,
+          "cpu_cores_used": 1.04,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.4941
+        }
+      ],
+      "median_seconds": 161.3343
+    },
+    {
+      "audio": "noisy-10m.m4a",
+      "runs": [
+        {
+          "duration_ms": 600000,
+          "chunks": 17,
+          "speech_ms": 445260,
+          "output_bytes": 1283006,
+          "chunk_seconds": 3.6902,
+          "ffmpeg_pass_seconds": [
+            0.7225,
+            2.7405
+          ],
+          "encode_seconds": 6.0772,
+          "transcribe_seconds": 155.1622,
+          "total_seconds": 164.9296,
+          "cpu_seconds": 170.4625,
+          "cpu_cores_used": 1.03,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.7601
+        },
+        {
+          "duration_ms": 600000,
+          "chunks": 17,
+          "speech_ms": 445260,
+          "output_bytes": 1283006,
+          "chunk_seconds": 4.554,
+          "ffmpeg_pass_seconds": [
+            0.938,
+            3.2905
+          ],
+          "encode_seconds": 8.014,
+          "transcribe_seconds": 259.3021,
+          "total_seconds": 271.8702,
+          "cpu_seconds": 216.5853,
+          "cpu_cores_used": 0.8,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.7609
+        },
+        {
+          "duration_ms": 600000,
+          "chunks": 17,
+          "speech_ms": 445260,
+          "output_bytes": 1283006,
+          "chunk_seconds": 14.2292,
+          "ffmpeg_pass_seconds": [
+            1.4118,
+            12.2291
+          ],
+          "encode_seconds": 10.1199,
+          "transcribe_seconds": 140.4146,
+          "total_seconds": 164.7637,
+          "cpu_seconds": 171.7694,
+          "cpu_cores_used": 1.04,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.7626
+        }
+      ],
+      "median_seconds": 164.9296
+    },
+    {
+      "audio": "noisy-30m.m4a",
+      "runs": [
+        {
+          "duration_ms": 1790000,
+          "chunks": 62,
+          "speech_ms": 1579370,
+          "output_bytes": 4625147,
+          "chunk_seconds": 13.0613,
+          "ffmpeg_pass_seconds": [
+            1.7263,
+            10.2347
+          ],
+          "encode_seconds": 30.2953,
+          "transcribe_seconds": 644.7962,
+          "total_seconds": 688.1528,
+          "cpu_seconds": 682.2155,
+          "cpu_cores_used": 0.99,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.6562
+        },
+        {
+          "duration_ms": 1790000,
+          "chunks": 62,
+          "speech_ms": 1579370,
+          "output_bytes": 4625147,
+          "chunk_seconds": 9.69,
+          "ffmpeg_pass_seconds": [
+            1.4091,
+            7.6132
+          ],
+          "encode_seconds": 24.3277,
+          "transcribe_seconds": 587.4896,
+          "total_seconds": 621.5073,
+          "cpu_seconds": 620.3659,
+          "cpu_cores_used": 1.0,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.6572
+        },
+        {
+          "duration_ms": 1790000,
+          "chunks": 62,
+          "speech_ms": 1579370,
+          "output_bytes": 4625147,
+          "chunk_seconds": 10.0986,
+          "ffmpeg_pass_seconds": [
+            1.7755,
+            7.7119
+          ],
+          "encode_seconds": 23.4036,
+          "transcribe_seconds": 529.1194,
+          "total_seconds": 562.6216,
+          "cpu_seconds": 568.5511,
+          "cpu_cores_used": 1.01,
+          "failed_transcripts": 0,
+          "word_error_rate": 0.6564
+        }
+      ],
+      "median_seconds": 621.5073
+    }
+  ]
+}

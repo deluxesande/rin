@@ -1,0 +1,29 @@
+{
+  "started_at": "2026-11-29T16:07:28.312083+00:00",
+  "cpu_affinity": [
+    0,
+    2
+  ],
+  "memory_max": "4294967296",
+  "swap_max": "0",
+  "revision": "3e5c35f947f51b7e7bf0e0ea2177d0edba7b210d",
+  "working_tree_dirty": true,
+  "python": "3.13.16",
+  "whisper_version": "1.9.6",
+  "whisper_build_flags": [
+    "Release",
+    "GGML_NATIVE=OFF",
+    "GGML_OPENMP=OFF",
+    "CPU only"
+  ],
+  "assets_sha256": {
+    "v1.9.6.tar.gz": "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445",
+    "whisper-cli": "74e2a80cac243471aaf94302c036410b6caf668854b23bf280b6d4a56cdea30e",
+    "ggml-tiny.en-q5_1.bin": "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
+    "ggml-base.en-q5_1.bin": "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f"
+  },
+  "fixture_sha256": {
+    "quiet-10m.m4a": "83858739c5d521e15ed70bfd801327fd18bc9812b359f6198f8d3255d02cc0e8",
+    "noisy-10m.m4a": "41af2830fae90afd65c3abc429bcb8da9e232529f4a4961888ef0dd701702b61"
+  }
+}
