@@ -5,7 +5,7 @@ from fastapi.exceptions import HTTPException
 from fastapi.responses import JSONResponse
 
 import settings
-from api import ask, jobs, me, papers, topics, transcripts, units
+from api import ask, corrections, jobs, me, papers, topics, transcripts, units
 from services.ai.gemini import check_config as check_gemini
 from services.auth.verify import check_config as check_auth
 from services.db.engine import close_db, open_db
@@ -34,6 +34,7 @@ async def http_error(request: Request, error: HTTPException):
 
 
 app.include_router(me.router)
+app.include_router(corrections.router)
 app.include_router(units.router)
 app.include_router(transcripts.router)
 app.include_router(jobs.router)

@@ -71,7 +71,9 @@ def downgrade() -> None:
     op.drop_column('transcripts', 'summary')
     op.drop_column('transcripts', 'title')
     op.drop_column('transcripts', 'finished_at')
-    op.drop_index('topics_unit_name', table_name='topics')
+    # IF EXISTS: a later migration (8d3b7f0a1c44) may have already removed/replaced this index
+    # when its own downgrade unwinds first, on the way to downgrading this far.
+    op.execute(sa.text("DROP INDEX IF EXISTS topics_unit_name"))
     op.drop_index('topic_stats_topic', table_name='topic_stats')
     op.drop_constraint('questions_paper_id_fkey', 'questions', type_='foreignkey')
     op.drop_column('questions', 'embedding')

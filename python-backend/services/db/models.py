@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, Text, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -33,19 +33,27 @@ class Student(Base):
 
 
 class CourseUnit(Base):
-    # The id is the unit code students know (e.g. "CSC 2101")
+    # Personal to one student: two students can each have their own "INBOX" or "Youtube" unit.
+    # code is the student-chosen label (e.g. "CSC 2101"); id is a surrogate key so every FK stays a plain scalar column.
     __tablename__ = "course_units"
 
-    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    id: Mapped[str] = uuid_pk()
+    owner_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(Text)
+    code_normalized: Mapped[str] = mapped_column(Text)  # upper-cased, whitespace-collapsed; the per-owner uniqueness key
     name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = created_at()
+
+    __table_args__ = (
+        Index("course_units_owner_code", "owner_id", "code_normalized", unique=True),
+    )
 
 
 class Topic(Base):
     __tablename__ = "topics"
 
     id: Mapped[str] = uuid_pk()
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
 
@@ -58,7 +66,7 @@ class Paper(Base):
     __tablename__ = "papers"
 
     id: Mapped[str] = uuid_pk()
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id", ondelete="CASCADE"))
     student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
     year: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(Text, server_default="")
@@ -70,7 +78,7 @@ class Question(Base):
     __tablename__ = "questions"
 
     id: Mapped[str] = uuid_pk()
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id", ondelete="CASCADE"))
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id", ondelete="CASCADE"))
     topic_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("topics.id", ondelete="SET NULL"))
     paper_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), ForeignKey("papers.id", ondelete="CASCADE"))
     number: Mapped[str | None] = mapped_column(Text)  # as printed on the paper, e.g. "2b"
@@ -102,16 +110,45 @@ class Transcript(Base):
 
     id: Mapped[str] = uuid_pk()
     student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
-    unit_id: Mapped[str] = mapped_column(Text, ForeignKey("course_units.id"))
+    # No ondelete: deleting a unit must go through the explicit bulk-delete path (DELETE /units/{id}),
+    # which removes transcripts safely (storage cleanup) before the unit row itself is deleted.
+    unit_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("course_units.id"))
     audio_file_url: Mapped[str | None] = mapped_column(Text)  # the transcript's folder in the bucket (s3://rin/transcripts/<id>/)
     full_text: Mapped[str] = mapped_column(Text, server_default="")  # rebuilt from note_chunks each time a segment finishes
     created_at: Mapped[datetime] = created_at()
-    # Set by POST /transcripts/{id}/finish: no more segments are coming, so the notes job can run once all are done
+    # Final segment count is fixed on finish; declared segments may still arrive afterward.
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expected_segments: Mapped[int | None] = mapped_column(Integer)
     # Written by the notes (text) job
     title: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)  # cleaned, structured markdown notes
+
+
+class Correction(Base):
+    # A student's personal spelling fix, applied to their own transcripts and notes at read time (never rewrites stored text)
+    __tablename__ = "corrections"
+
+    id: Mapped[str] = uuid_pk()
+    student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
+    wrong: Mapped[str] = mapped_column(Text)
+    wrong_normalized: Mapped[str] = mapped_column(Text)  # casefolded, whitespace-collapsed; the upsert and lookup key
+    right: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = created_at()
+
+    __table_args__ = (
+        # One entry per spelling per student; resubmitting the same wrong text updates it instead of duplicating
+        Index("corrections_student_wrong", "student_id", "wrong_normalized", unique=True),
+    )
+
+
+class TranscriptStorageCleanup(Base):
+    __tablename__ = "transcript_storage_cleanup"
+
+    # No foreign key: the storage record survives deletion of the transcript.
+    transcript_id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
+    upload_keys: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    ready_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class LecturerHint(Base):

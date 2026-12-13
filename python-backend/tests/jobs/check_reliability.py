@@ -26,7 +26,7 @@ def backdate(job_id: str, column: str, age: timedelta) -> None:
 
 with test_db(), test_bucket():
     open_db()
-    add_unit("CSC 2101", "Data Structures")
+    add_unit(settings.DEV_STUDENT_ID, "CSC 2101", "Data Structures")
     transcript_id = add_transcript("CSC 2101", settings.DEV_STUDENT_ID)
     assert transcript_id is not None
     seqs = iter(range(100))

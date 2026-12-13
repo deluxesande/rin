@@ -17,8 +17,10 @@ def check_unit_text(*values: str | None) -> str | None:
     return None
 
 
-def add_unit(unit_id: str, name: str) -> bool:
-    # False when the code is already taken; the primary key decides, so two racing requests can't both win
-    stmt = insert(CourseUnit).values(id=unit_id, name=name).on_conflict_do_nothing().returning(CourseUnit.id)
+def add_unit(owner_id: str, code: str, name: str) -> bool:
+    # False when this student already has a unit with this code; the unique index decides,
+    # so two racing requests from the same student can't both win (each student's own codes only).
+    stmt = insert(CourseUnit).values(owner_id=owner_id, code=code, code_normalized=normalize_code(code), name=name,
+        ).on_conflict_do_nothing(index_elements=[CourseUnit.owner_id, CourseUnit.code_normalized]).returning(CourseUnit.id)
     with connection() as db:
         return db.execute(stmt).first() is not None

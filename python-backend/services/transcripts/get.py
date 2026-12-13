@@ -1,17 +1,19 @@
 from sqlalchemy import func, select
 
+from services.corrections.get import get_matcher
 from services.db.engine import connection
 from services.db.ids import valid_uuid
-from services.db.models import Chunk, Job, NoteChunk, Transcript
+from services.db.models import Chunk, CourseUnit, Job, NoteChunk, Transcript
 
 
 def get_transcript(transcript_id: str, student_id: str | None = None) -> dict | None:
     # The lecture's text so far, its segments in order, and how much of it is done
     if not valid_uuid(transcript_id):
         return None
-    stmt = select(Transcript.unit_id, Transcript.student_id, Transcript.audio_file_url, Transcript.full_text).where(
-        Transcript.id == transcript_id
-    )
+    # unit_id in the response is the student's own code (external contract), not the internal id
+    stmt = select(CourseUnit.code, Transcript.student_id, Transcript.audio_file_url, Transcript.full_text).join(
+        CourseUnit, CourseUnit.id == Transcript.unit_id,
+    ).where(Transcript.id == transcript_id)
     if student_id is not None:
         stmt = stmt.where(Transcript.student_id == student_id)
     with connection() as db:
@@ -27,12 +29,13 @@ def get_transcript(transcript_id: str, student_id: str | None = None) -> dict | 
             .join(Job, Job.id == Chunk.job_id)
             .where(Job.transcript_id == transcript_id, Chunk.transcript.is_(None))
         ).scalar_one()
+    full_text = get_matcher(student_id).apply(row[3]) if student_id is not None else row[3]
     return {
         "id": transcript_id,
         "unit_id": row[0],
         "student_id": row[1],
         "audio_file_url": row[2],
-        "full_text": row[3],
+        "full_text": full_text,
         "failed_chunks": failed,
         "segments_done": sum(s[2] == "done" for s in segments),
         "segments_total": len(segments),
@@ -55,7 +58,9 @@ def get_note_chunks(transcript_id: str, student_id: str | None = None) -> list[d
             .where(NoteChunk.transcript_id == transcript_id)
             .order_by(NoteChunk.seq, NoteChunk.idx)
         ).all()
-    return [{"seq": r[0], "idx": r[1], "start_time": r[2], "content": r[3]} for r in rows]
+    matcher = get_matcher(student_id) if student_id is not None else None
+    return [{"seq": r[0], "idx": r[1], "start_time": r[2],
+             "content": matcher.apply(r[3]) if matcher else r[3]} for r in rows]
 
 
 def has_transcript(transcript_id: str, student_id: str | None = None) -> bool:
@@ -69,10 +74,12 @@ def has_transcript(transcript_id: str, student_id: str | None = None) -> bool:
 
 
 def get_transcripts(student_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
-    # 1. Page only the caller's lectures, newest first.
+    # 1. Page only the caller's lectures, newest first. unit_id is the student's own code (external contract).
     with connection() as db:
         rows = db.execute(
-            select(Transcript.id, Transcript.unit_id, Transcript.title, Transcript.created_at, Transcript.finished_at)
+            select(Transcript.id, CourseUnit.code.label("unit_id"), Transcript.title, Transcript.created_at,
+                   Transcript.finished_at)
+            .join(CourseUnit, CourseUnit.id == Transcript.unit_id)
             .where(Transcript.student_id == student_id)
             .order_by(Transcript.created_at.desc(), Transcript.id.desc())
             .limit(limit).offset(offset)

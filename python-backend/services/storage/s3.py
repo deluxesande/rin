@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
 from functools import cache
+from itertools import chain
 from pathlib import Path
 
 from minio import Minio
 from minio.datatypes import PostPolicy
 from minio.error import S3Error
+from minio.deleteobjects import DeleteObject
 
 import settings
 
@@ -78,6 +80,15 @@ def upload(src: Path, key: str, content_type: str) -> None:
 def delete(key: str) -> None:
     # Deleting a missing object is not an error in S3
     client().remove_object(settings.S3_BUCKET, key)
+
+
+def delete_transcript_objects(prefix: str, upload_keys: list[str]) -> None:
+    storage = client()
+    chunks = (item.object_name for item in storage.list_objects(settings.S3_BUCKET, prefix=prefix, recursive=True))
+    objects = (DeleteObject(key) for key in chain(upload_keys, chunks) if key)
+    errors = list(storage.remove_objects(settings.S3_BUCKET, objects))
+    if errors:
+        raise RuntimeError(f"Transcript storage cleanup could not delete {len(errors)} objects")
 
 
 def folder_url(prefix: str) -> str:
