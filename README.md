@@ -16,7 +16,7 @@ Rin brings these pieces together. It reads past papers, records and transcribes 
 
 **Question-to-lecture search.** From a recurring topic, a student opens a real past-paper question and finds a relevant passage from their own lectures in the same unit, with the source lecture identified so the original explanation can be checked. If no lecture matches, the app says so.
 
-**Classroom audio sharing (prototype).** A student near the lecturer can offer a clear recording to a nearby student over a direct phone-to-phone link, without internet access. The receiver can save it and choose to upload it for transcription.
+**Classroom audio sharing.** A student near the lecturer can offer a clear recording to a nearby student over a direct phone-to-phone link, without internet access. The receiver can save it and choose to upload it for transcription.
 
 **Noise-robust, CPU-only transcription.** Audio is cleaned before transcription (high-pass filtering, steady-noise reduction, speech detection, level normalisation) and transcribed offline with Vosk on CPU. No GPU or paid speech API is needed, so the hosted workers stay cheap to run.
 
@@ -49,7 +49,7 @@ Past papers and topic statistics are shared within a unit. Lecture recordings, t
 | Database | PostgreSQL with pgvector, managed with Alembic migrations |
 | File storage | MinIO (S3-compatible) with presigned uploads and downloads |
 | Authentication | Better Auth service (Bun/TypeScript), JWT verified by the API |
-| Local audio transfer | Android Nearby Connections (prototype) |
+| Local audio transfer | Android Nearby Connections |
 | Delivery | Docker Compose for local and hosted stacks, GitHub Actions for CI and image publishing |
 
 ## Repository layout
@@ -92,17 +92,10 @@ Backend checks run with `sh tests/run_all.sh` from `python-backend/`. Android em
 - Product purpose, users, and evaluation. [Product](PRODUCT.md)
 - Terms used in the project. [Glossary](GLOSSARY.md)
 - Final-year project proposal. [Proposal](docs/final-year-project.md)
-- Initial transcription results. [Accuracy pilot](docs/transcription-accuracy.md)
 
-## Final-year project
+## Background
 
-Rin is a BSc Computer Science final-year project at Chuka University. The project uses Rin's audio pipeline to investigate noise-robust, CPU-only transcription for study recordings.
-
-Background noise and long pauses can make a speech recognizer insert or repeat words, while aggressive speech detection can drop quiet speech. The project will compare Rin's WebRTC voice activity detector with a lightweight alternative such as Silero VAD. Both variants will use the same local Whisper model and CPU budget.
-
-The [transcription pilot](docs/transcription-accuracy.md) found 46.8% word error rate on a quiet AMI meeting excerpt and 238.7% on a noisy version of the same excerpt. The noisy run inserted 93 words against a 62-word reference. The proposed benchmark will test whether changing the detector reduces insertions across held-out recordings while preserving quiet speech and keeping processing time practical.
-
-The [audio chunker](python-backend/services/audio/chunking.py) handles noise reduction and speech segmentation. The current application uses local Vosk transcription; the Whisper-based detector comparison is planned. The research question, datasets, evaluation method, and deliverables are in the [project proposal](docs/final-year-project.md).
+Rin is a BSc Computer Science final-year project at Chuka University.
 
 ## License
 
