@@ -6,7 +6,7 @@ Student lecture notetaker: clients (Android now; Windows and web later) record l
 - Everything: `docker compose --env-file .env up -d --build` (Postgres, MinIO, a one-shot `setup` that migrates and creates the bucket, the API on :8000, the workers). The API reloads and the workers restart on code changes. Logs: `docker compose logs -f workers`.
 - Phones reach the laptop's LAN IP: `S3_PUBLIC_ENDPOINT` in `.env` must be that IP (presigned URLs are signed for it). MinIO console: http://localhost:9001.
 - Tests run on the host against the Compose Postgres and MinIO (throwaway database and bucket per check).
-- CI/CD: `.github/workflows/backend.yml` runs pyright + auth-service tsc, then the full Compose stack and `tests/run_all.sh` on every PR; pushes to `main` publish `rin-api` and `rin-auth` images to GHCR. Keep `run_all.sh` green, CI runs exactly it.
+- Backend CI runs type checks and `tests/run_all.sh` against the Compose stack. See [the workflow](../.github/workflows/backend.yml).
 
 ## Standing rule: optimize everything
 - Before changing audio processing, segmented delivery, worker scheduling, or benchmark code, complete the reading list in the [audio optimization handoff](tests/AUDIO_OPTIMIZATION.md).
