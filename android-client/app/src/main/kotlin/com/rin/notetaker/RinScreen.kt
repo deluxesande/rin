@@ -2,6 +2,7 @@ package com.rin.notetaker
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -30,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
@@ -41,14 +43,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -60,6 +64,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.lerp
@@ -113,14 +119,8 @@ internal fun RinScreen(app: MainActivity) {
     MaterialTheme(colorScheme = if (useDark) dark else light) {
       Box(Modifier.fillMaxSize()) {
         val selected = app.lectures.firstOrNull { it.id == app.selected && app.visible(it) }
-        // A start request can still be waiting on permission, mic choice, or a successful capture.
         val recording = app.recordingSince
-        val recordingActive = recording != null
-        val travel = animateFloatAsState(if (recordingActive) 1f else 0f,
-            spring(dampingRatio = 1f, stiffness = 220f, visibilityThreshold = .001f), label = "Recording handoff")
-        var recordAnchor by remember { mutableStateOf<Offset?>(null) }
-        val inFlight by remember { derivedStateOf { travel.value > 0f } }
-        val recordingSceneVisible = recordingActive || inFlight
+        val newNote = app.newNote
         var listView by rememberSaveable { mutableStateOf(false) }
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var activityOpen by rememberSaveable { mutableStateOf(false) }
@@ -137,6 +137,7 @@ internal fun RinScreen(app: MainActivity) {
         val back: () -> Unit = {
             app.message = ""
             when {
+                newNote != null -> app.closeNewNote()
                 moving != null -> menu = null
                 app.accountOpen -> app.accountOpen = false
                 app.selected != null -> app.selected = null
@@ -146,23 +147,23 @@ internal fun RinScreen(app: MainActivity) {
             }
         }
         val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || activityOpen
-        BackHandler(subpage || app.settingsOpen || recording != null) {
-            if (recording != null) app.stopRecording() else back()
+        val goBack = { if (recording != null) app.stopRecording() else back() }
+        BackHandler(subpage || app.settingsOpen || newNote != null || recording != null) {
+            goBack()
         }
         Scaffold(
-            modifier = if (recordingSceneVisible) Modifier.clearAndSetSemantics { hideFromAccessibility() }
-                .focusProperties { canFocus = false } else Modifier,
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 // Top-level tabs carry their own large heading, so only subpages get a header.
-                if (subpage) RinHeader(when {
+                if (newNote != null) RinHeader("Lecture", goBack)
+                else if (subpage) RinHeader(when {
                     moving != null -> "Move to folder"
                     app.accountOpen -> "Account"
                     selected != null -> "Lecture"
                     activityOpen -> "Activity"
                     else -> app.currentCourse?.name.orEmpty()
                 }, if (subpage && recording == null) back else null) {
-                    if (recording == null && moving == null && !app.accountOpen) {
+                    if (newNote == null && recording == null && moving == null && !app.accountOpen) {
                         val target = if (selected != null) RinMenu.ForLecture(selected) else if (!activityOpen) app.currentCourse?.let { RinMenu.ForFolder(it) } else null
                         if (target != null) RinIconButton("more", "More actions", { menu = target })
                     }
@@ -175,14 +176,9 @@ internal fun RinScreen(app: MainActivity) {
                             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                             enabled = destination != null && app.uploadingLectureId != moving.id)
                     }
-                } else if (selected == null && !activityOpen) RinNavBar(
-                    selected = if (app.settingsOpen && !app.accountOpen) NAV_SETTINGS else tab,
-                    recordingActive = recordingActive,
-                    orbInFlight = inFlight,
-                    recordDisabled = app.busy.isNotEmpty(),
-                    onRecordPositioned = { recordAnchor = it },
-                    onStart = app::startRecording,
-                ) { destination ->
+                } else if (selected == null && !activityOpen) RinNavBar(if (app.settingsOpen && !app.accountOpen) NAV_SETTINGS else tab, recording, app.busy.isNotEmpty(),
+                    app::recordingAmplitude, onStart = app::startRecording, onStop = { app.stopRecording() }) { destination ->
+                    app.closeNewNote()
                     app.message = ""
                     app.selected = null
                     app.currentCourse = null
@@ -195,7 +191,9 @@ internal fun RinScreen(app: MainActivity) {
             Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
                 if (app.busy.isNotBlank()) RinProgress()
                 Box(Modifier.fillMaxSize()) {
-                    if (moving != null) {
+                    if (newNote != null) {
+                        NewNoteContent(app, newNote)
+                    } else if (moving != null) {
                         FolderPicker(app, destinations, pickedFolder) { pickedFolder = it }
                     } else originState.SaveableStateProvider("main-content") {
                         when {
@@ -212,22 +210,67 @@ internal fun RinScreen(app: MainActivity) {
                 }
             }
         }
-        if (recordingSceneVisible) RecordingNoteScene(
-            recording = recording,
-            travel = travel,
-            recordAnchor = recordAnchor,
-            readAmplitude = app::recordingAmplitude,
-            readVerticalDrift = app::recordingVerticalDrift,
-            onStop = { app.stopRecording() },
-        ) {
-            if (BuildConfig.DEBUG && app.showMicReadout) MicReadout(app, Modifier)
-        }
         RinMenus(app, menu) { menu = it }
         if (app.micPickerOpen) RinMicSheet(remember { app.micChoices() }, app.micKey, app::chooseMic, app::dismissMicPicker)
         if (app.shortRecording != null) RinShortRecordingSheet(app::keepShortRecording, app::discardShortRecording)
+        if (BuildConfig.DEBUG && app.showMicReadout && recording != null) MicReadout(app, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
         RinToastHost(app.toast, app::dismissToast, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
       }
     }
+    }
+}
+
+@Composable
+private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
+    val id = (note as? NewNoteSession.Saved)?.lectureId
+    val lecture = app.lectures.firstOrNull { it.id == id }
+    val result = lecture?.let { app.content[it.id] ?: it.saved }
+    val title = result?.title?.takeIf(String::isNotBlank)
+    val body = result?.notes?.takeIf(String::isNotBlank)
+    val transcript = result?.takeIf { it.transcriptComplete }?.transcript?.takeIf(String::isNotBlank)
+    var showNotes by rememberSaveable(id) { mutableStateOf(false) }
+    val reveal = remember(id) { Animatable(0f) }
+    LaunchedEffect(reveal, transcript != null, showNotes) {
+        if (transcript == null || showNotes || reveal.value == 1f) return@LaunchedEffect
+        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) reveal.snapTo(1f)
+        else reveal.animateTo(1f, tween(280, easing = CubicBezierEasing(.23f, 1f, .32f, 1f)))
+    }
+    val startedDate = remember(app.recordingSince) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date()) }
+    val folder = lecture?.let { lectureFolderName(app, it) } ?: app.currentCourse?.name ?: "No folder"
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)
+        .semantics { paneTitle = "New note" }) {
+        LectureHeading(title ?: "New note", lecture?.let(::date) ?: startedDate, folder, placeholder = title == null)
+        Spacer(Modifier.height(16.dp))
+        if (body != null && transcript != null) {
+            RinTabs(listOf("Notes", "Transcript"), if (showNotes) 0 else 1, { showNotes = it == 0 })
+            Spacer(Modifier.height(12.dp))
+        }
+        if (body != null && (showNotes || transcript == null)) {
+            SelectionContainer(Modifier.padding(bottom = 32.dp)) { NoteMarkdown(body) }
+        } else if (transcript != null) {
+            SelectionContainer(Modifier.fillMaxWidth().padding(bottom = 32.dp).graphicsLayer {
+                val progress = reveal.value
+                translationY = 8.dp.toPx() * (1f - progress)
+                alpha = .72f + .28f * progress
+            }) {
+                Text(transcript, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+            }
+        } else {
+            val placeholder = when {
+                note == NewNoteSession.Recording -> "Recording audio…"
+                note == NewNoteSession.Discarded -> "Recording discarded."
+                lecture == null -> "The recording wasn’t saved."
+                app.shortRecording?.id == lecture.id -> "Choose whether to save this short recording."
+                app.uploadingLectureId == lecture.id -> "Uploading recording…"
+                result?.status == "failed" -> "Processing failed. The recording is saved on this device."
+                result?.status == "done" -> "Processing finished. No notes are available."
+                lecture.submitted -> "Rin is processing this recording…"
+                else -> "Recording saved on this device. No notes yet."
+            }
+            Text(placeholder, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+        }
     }
 }
 
@@ -533,41 +576,54 @@ private val trailingDestinations = listOf(NavDestination(NAV_COURSES, "folder", 
 
 private val BAR_ROW = 76.dp
 private val IDLE_LIFT = 14.dp     // the idle mic already sits raised in a cradle cut from the bar
+private val ORB_LIFT = 28.dp      // only a small rise from the idle position while recording
 private val IDLE_NOTCH = 36.dp    // idle mic radius (28 dp) plus an 8 dp gap
+private val ORB_NOTCH = 62.dp     // the cradle widens just enough to hold the grown orb
 
-/** Five equal slots keep the mic centered in a fixed cradle, including during the orb handoff. */
+/**
+ * Five equal slots keep the mic exactly centered. The bar is always cut away around the raised mic; while recording
+ * the mic and orb float higher and the cutout widens. Nothing in the bar's layout moves.
+ */
 @Composable
 private fun RinNavBar(
-    selected: Int, recordingActive: Boolean, orbInFlight: Boolean, recordDisabled: Boolean,
-    onRecordPositioned: (Offset) -> Unit, onStart: () -> Unit, onSelect: (Int) -> Unit,
+    selected: Int, recording: Long?, recordDisabled: Boolean, readAmplitude: () -> Int,
+    onStart: () -> Unit, onStop: () -> Unit, onSelect: (Int) -> Unit,
 ) {
-    val barFill = MaterialTheme.colorScheme.surfaceContainer
+    val colors = MaterialTheme.colorScheme
+    val active = recording != null
+    // Critically damped and interruptible: tapping mid-transition re-targets from the current position.
+    val presence by animateFloatAsState(if (active) 1f else 0f,
+        spring(dampingRatio = 1f, stiffness = 260f, visibilityThreshold = .002f), label = "Orb presence")
+    val barFill = colors.surfaceContainer
     Box(Modifier.fillMaxWidth().drawBehind {
         val corner = CornerRadius(28.dp.toPx())
         val bar = Path().apply {
             addRoundRect(RoundRect(0f, 0f, size.width, size.height, topLeftCornerRadius = corner, topRightCornerRadius = corner,
                 bottomRightCornerRadius = CornerRadius.Zero, bottomLeftCornerRadius = CornerRadius.Zero))
         }
+        val lift = IDLE_LIFT.toPx() + (ORB_LIFT - IDLE_LIFT).toPx() * presence
         val notch = Path().apply {
-            addOval(Rect(Offset(size.width / 2, BAR_ROW.toPx() / 2 - IDLE_LIFT.toPx()), IDLE_NOTCH.toPx()))
+            addOval(Rect(Offset(size.width / 2, BAR_ROW.toPx() / 2 - lift), IDLE_NOTCH.toPx() + (ORB_NOTCH - IDLE_NOTCH).toPx() * presence))
         }
         drawPath(Path.combine(PathOperation.Difference, bar, notch), barFill)
     }) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(BAR_ROW).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            leadingDestinations.forEach { NavSlot(it, selected == it.id, !recordingActive) { onSelect(it.id) } }
+            leadingDestinations.forEach { NavSlot(it, selected == it.id, !active) { onSelect(it.id) } }
             Box(Modifier.weight(1f).height(BAR_ROW), contentAlignment = Alignment.Center) {
-                RecordControl(
-                    disabled = recordDisabled || recordingActive || orbInFlight,
-                    showBadge = !orbInFlight,
-                    onStart = onStart,
-                    modifier = Modifier.offset(y = -IDLE_LIFT).onGloballyPositioned {
-                        onRecordPositioned(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
-                    },
-                )
+                Box(Modifier.offset { IntOffset(0, -(IDLE_LIFT.toPx() + (ORB_LIFT - IDLE_LIFT).toPx() * presence).roundToInt()) }, contentAlignment = Alignment.Center) {
+                    if (presence > 0f) RecordingSignal(recording, readAmplitude, presence, rinDark(), Modifier.drawsOutsideLayout(380.dp))
+                    RecordControl(active, recordDisabled, onStart, onStop)
+                }
             }
-            trailingDestinations.forEach { NavSlot(it, selected == it.id, !recordingActive) { onSelect(it.id) } }
+            trailingDestinations.forEach { NavSlot(it, selected == it.id, !active) { onSelect(it.id) } }
         }
     }
+}
+
+/** Zero layout footprint, centered on its parent: the orb can rise out of the bar without resizing or moving it. */
+private fun Modifier.drawsOutsideLayout(extent: androidx.compose.ui.unit.Dp) = layout { measurable, _ ->
+    val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(extent.roundToPx(), extent.roundToPx()))
+    layout(0, 0) { placeable.place(-placeable.width / 2, -placeable.height / 2) }
 }
 
 @Composable
@@ -584,15 +640,34 @@ private fun RowScope.NavSlot(destination: NavDestination, selected: Boolean, ena
 }
 
 @Composable
-private fun RecordControl(disabled: Boolean, showBadge: Boolean, onStart: () -> Unit, modifier: Modifier) {
+private fun RecordControl(active: Boolean, disabled: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val dark = rinDark()
+    val darkBadge = Color(0xFF71695F)
+    val idleFill = if (dark) darkBadge else colors.onSurface
     val hapticsOn = LocalRinHaptics.current
+    val spec = tween<Color>(320, easing = CubicBezierEasing(.23f, 1f, .32f, 1f))
+    // The disc hands over to the orb as it grows; the icon keeps its shape, size and weight throughout.
+    val fill by animateColorAsState(if (active) Color.Transparent else idleFill, spec, label = "Mic fill")
+    val ink by animateColorAsState(if (active) Color.White else colors.surface, spec, label = "Mic icon")
+    val enabled = active || !disabled
     val haptic = LocalHapticFeedback.current
     val begin = { if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress); onStart() }
-    Box(modifier.size(56.dp).clip(CircleShape)
-        .combinedClickable(enabled = !disabled, role = Role.Button, onClick = begin,
-            onLongClickLabel = "Start recording", onLongClick = begin)
-        .semantics { contentDescription = "Record lecture" }, contentAlignment = Alignment.Center) {
-        if (showBadge) RecordingMicBadge(disabled = disabled)
+    val finish = { if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onStop() }
+    Box(Modifier.size(56.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }.clip(CircleShape).background(fill)
+        .combinedClickable(enabled = enabled, role = Role.Button, onClick = if (active) finish else begin,
+            onClickLabel = if (active) "Stop and save" else "Record lecture",
+            onLongClickLabel = if (active) null else "Start recording", onLongClick = if (active) null else begin)
+        .semantics {
+            contentDescription = if (active) "Stop and save recording" else "Record lecture"
+            if (active) { stateDescription = "Recording"; liveRegion = LiveRegionMode.Polite }
+        }, contentAlignment = Alignment.Center) {
+        if (dark) {
+            // The pearl orb is too pale for white ink without backing; this is not a second control.
+            Box(Modifier.size(34.dp).background(darkBadge, CircleShape), contentAlignment = Alignment.Center) {
+                Glyph("mic", tint = Color.White)
+            }
+        } else Glyph("mic", tint = ink)
     }
 }
 
@@ -607,16 +682,8 @@ private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -
     val idle = app.busy.isBlank()
     val hasContent = result != null && (result.notes.isNotBlank() || result.transcript.isNotBlank())
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text(title(lecture, result ?: app.libraryContent[lecture.id]), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        val folderId = lecture.folder.ifBlank { lecture.unit }
-        val folderName = when {
-            folderId.isBlank() -> "No folder"
-            else -> app.libraryCourses.firstOrNull { it.id == folderId }?.name ?: if (folderId == INBOX) "Inbox" else folderId
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(date(lecture), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            RinFolderBadge(folderName) { onMenu(RinMenu.MoveLecture(lecture)) }
+        LectureHeading(title(lecture, result ?: app.libraryContent[lecture.id]), date(lecture), lectureFolderName(app, lecture)) {
+            onMenu(RinMenu.MoveLecture(lecture))
         }
         if (result?.status != "done" || !hasContent) {
             Spacer(Modifier.height(28.dp))
@@ -647,6 +714,24 @@ private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -
             }
         }
     }
+}
+
+@Composable
+private fun LectureHeading(title: String, date: String, folder: String, placeholder: Boolean = false, onFolder: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.SemiBold, color = if (placeholder) colors.onSurfaceVariant else colors.onSurface)
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(date, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        RinFolderBadge(folder, onFolder)
+    }
+}
+
+private fun lectureFolderName(app: MainActivity, lecture: Lecture): String = when (val folder = lecture.folder.ifBlank { lecture.unit }) {
+    "" -> "No folder"
+    INBOX -> "Inbox"
+    else -> app.libraryCourses.firstOrNull { it.id == folder }?.name ?: folder
 }
 
 @Composable

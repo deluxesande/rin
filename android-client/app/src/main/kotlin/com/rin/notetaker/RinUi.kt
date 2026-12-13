@@ -401,20 +401,24 @@ internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier
 
 /** Where a note lives. Tapping it opens the folder picker, so filing a note is one tap from the note itself. */
 @Composable
-internal fun RinFolderBadge(name: String, onClick: () -> Unit) {
+internal fun RinFolderBadge(name: String, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) .96f else 1f, spring(dampingRatio = 1f, stiffness = 700f), label = "Badge press")
-    Row(Modifier.graphicsLayer { scaleX = press; scaleY = press }.heightIn(min = 40.dp).clip(CircleShape).background(colors.surfaceContainer)
+    val action = if (onClick == null) Modifier else Modifier
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = "Change folder", onClick = onClick)
-        .padding(start = 12.dp, end = 10.dp).semantics { contentDescription = "Folder: $name. Change folder" },
+        .semantics { contentDescription = "Folder: $name. Change folder" }
+    Row(Modifier.graphicsLayer { scaleX = press; scaleY = press }.heightIn(min = 40.dp).clip(CircleShape).background(colors.surfaceContainer)
+        .then(action).padding(start = 12.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph("folder", tint = colors.onSurface, size = 18.dp)
         Spacer(Modifier.width(8.dp))
         Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-        Spacer(Modifier.width(2.dp))
-        Box(Modifier.graphicsLayer { rotationZ = -90f }) { Glyph("back", tint = colors.onSurfaceVariant, size = 16.dp) }
+        if (onClick != null) {
+            Spacer(Modifier.width(2.dp))
+            Box(Modifier.graphicsLayer { rotationZ = -90f }) { Glyph("back", tint = colors.onSurfaceVariant, size = 16.dp) }
+        }
     }
 }

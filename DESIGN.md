@@ -28,7 +28,7 @@ Rin uses an Android document library for lecture capture and exam revision. Quie
 
 ## Colors
 
-Use warm neutrals for the library and distinct light and dark Material 3 schemes. Muted blue marks library actions and selection. Recording uses warm white on dark screens and pale amber on light screens. No blue, no dark orb. The mic glyph stays white on a dark neutral button or badge in both themes. [RinScreen.kt](android-client/app/src/main/kotlin/com/rin/notetaker/RinScreen.kt) defines the Compose roles.
+Use warm neutrals for the library and distinct light and dark Material 3 schemes. Muted blue marks library actions and selection. Recording uses only neutral light: warm white on dark screens and a pale warm amber on light screens so it stays visible. No blue, no dark orb. The same button stays in place for start and stop. [RinScreen.kt](android-client/app/src/main/kotlin/com/rin/notetaker/RinScreen.kt) defines the Compose roles.
 
 ## Typography
 
@@ -42,7 +42,7 @@ Use 20 dp library gutters and two phone columns with a 12 dp gap in Grid view. L
 
 A darker folder back, a slightly rotated sheet, the paper preview, and a lighter front create depth through overlap. Use a thin outline on paper rather than drop shadows.
 
-When capture starts, one shaded sphere grows out of the mic button and travels to the center of New note. It returns to the same button when capture ends. A critically damped spring moves it without restarting its animation. A bright upper-left, deeper rim, small specular highlight and warm bounce light give it depth inside a soft halo. It has no border, ring or hard outline. In silence it is still; speech wakes its breathing, flowing edge and ripples. The sphere is pearl in dark mode and amber in light mode.
+While recording, the mic becomes a shaded sphere: a bright upper-left, a deeper rim, a small specular highlight and warm bounce light from below, inside a separate soft halo. It has no border, ring or hard outline. The sphere grows out of the button with a critically damped spring; all its motion (breathing, flowing edge, ripples) is gated on detected audio: in silence its slightly irregular outline is still; speech wakes a stronger edge distortion with a fast attack, and it settles about 0.7 s after speech stops. In dark mode it is pearl rather than amber. The halo stays within the bottom third of the screen.
 
 ## Shapes
 
@@ -52,14 +52,14 @@ Paper and search use 12 dp corners. Give the folder back a tab silhouette and th
 
 - **Folder:** course name and lecture count on the front; the latest local lecture can supply the inset preview. The artwork is decorative for screen readers.
 - **Lecture preview:** title, real notes excerpt if available, state, and date. The open lecture keeps upload or processing controls visible until there is finished text to read.
-- **Recorder:** tap or hold the centered mic to start. New note opens only after microphone permission, input choice and successful capture. It shows the orb, recording status and one **Stop recording** action; Android Back also stops and saves. The prior screen stays in place underneath and returns on stop. Screen readers announce the recording screen and its action. Reduced motion skips the handoff animation and keeps the light static.
+- **Recorder:** tap or hold the centered mic to start; tap the same mic again to stop and save. The mic glyph keeps the same shape, size and weight in both states. In dark mode it stays white over a dark badge for contrast. The orb stays anchored in the bottom bar and its outline deforms with voice level. Once capture starts, the Lecture layout shows a muted **New note** title, date, folder and recording state. Stop or Back saves in place. When a completed transcript arrives from the server after capture and upload, it fades in as it moves up slightly. Reduced motion presents it immediately. There is no live transcription. Another Back returns to the originating screen.
 
 - **Actions:** every note and folder has a "…" button and responds to long-press with an action sheet that rises on a critically damped spring: Move to folder, Rename, Share, Delete (notes); Rename, New folder, Share, Delete folder (folders). A sheet hands over to the next after its exit, never overlapping. Offer Undo for individual recordings only if no server transcript has been created. See the [Android guide](android-client/README.md#deleting-a-folder) for the folder deletion rules.
 - **Feedback without words:** success is a check that pops in and fades, with no text. Words appear only for errors and for Undo. Toasts sit at the top, clear of the nav bar and orb. Starting and stopping a recording, and opening a sheet, give a light haptic tick.
 - **Status:** show **Saved on device**, **Uploading**, **Processing**, and **Notes ready** as steps on a progress line. Pulse the current step while work is in flight. Do not present a transfer acknowledgment as a finished note.
 
 - **Empty states:** a centred icon tile that floats gently, a title, at most one short line, and one action. Search with no results uses the search icon; an empty library uses the mic; no folders uses the folder.
-- **Recording pipeline:** follow the [Android guide](android-client/README.md#record-and-send) for filing and upload behavior. A recording made inside a folder is filed there; otherwise it goes to an automatic Inbox. A very short recording asks whether to keep or discard it. Regular recordings save immediately and start processing when signed in with automatic processing enabled. Finished notes appear on their own with a wordless check. Sorting into a folder is optional and can happen later.
+- **Recording pipeline:** follow the [Android guide](android-client/README.md#record-and-send) for filing and upload behavior. Recordings save locally first; very short recordings ask whether to keep or discard. A recording made inside a folder is filed there. If signed in with automatic processing enabled, Rin uploads after capture to the recording’s course or to Inbox, then displays real processed content when it arrives. Sorting into a folder is optional and can happen later.
 
 - **Profile and settings:** the profile button (the student's initial, or a person icon when signed out) sits at the top right of Library, Notes, Courses and Settings, and opens Account (sign-in and server). The fourth nav slot is Settings: microphone, automatic processing, theme (Auto, Light, Dark), haptics, and a developer section in debug builds. Preferences apply immediately and are remembered.
 

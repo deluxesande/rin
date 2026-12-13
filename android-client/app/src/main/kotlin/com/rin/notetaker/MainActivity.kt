@@ -36,6 +36,13 @@ private const val DEV_STUDENT = "00000000-0000-4000-8000-00000000a0d1"
 
 internal class MicChoice(val key: String, val label: String, val detail: String, val info: android.media.AudioDeviceInfo?)
 
+internal sealed interface NewNoteSession {
+    data object Recording : NewNoteSession
+    data class Saved(val lectureId: String) : NewNoteSession
+    data object NotSaved : NewNoteSession
+    data object Discarded : NewNoteSession
+}
+
 class MainActivity : ComponentActivity() {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var store: LectureStore
@@ -64,6 +71,12 @@ class MainActivity : ComponentActivity() {
     internal fun setAutoProcess(on: Boolean) { autoProcess = on; prefs.edit().putBoolean("auto_process", on).apply() }
     internal var recordingSince by mutableStateOf<Long?>(null)
         private set
+    internal var newNote by mutableStateOf<NewNoteSession?>(null)
+        private set
+
+    internal fun closeNewNote() {
+        if (recordingSince == null) newNote = null
+    }
     internal var uploadingLectureId by mutableStateOf<String?>(null)
         private set
     internal var busy by mutableStateOf("")
@@ -83,7 +96,6 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putBoolean("mic_readout", on).apply()
     }
     @Volatile private var lastPeak = 0
-    @Volatile private var lastVerticalDrift = 0f
     private var meterJob: Job? = null
 
     internal fun micChoices(): List<MicChoice> {
@@ -189,17 +201,10 @@ class MainActivity : ComponentActivity() {
                 if (error) message = "The microphone was interrupted. Check whether the recording was saved."
             }
             recordingSince = SystemClock.elapsedRealtime()
+            newNote = NewNoteSession.Recording
             // One reader of the recorder's peak meter: it resets on every read, so the orb and the debug readout share this.
             meterJob?.cancel()
-            meterJob = jobs.launch {
-                val drift = RecordingPeakDrift()
-                while (true) {
-                    val peak = recorder.peakAmplitude().coerceIn(0, 32767)
-                    lastPeak = peak
-                    lastVerticalDrift = drift.update(peak)
-                    delay(33)
-                }
-            }
+            meterJob = jobs.launch { while (true) { lastPeak = recorder.peakAmplitude(); delay(33) } }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             recordingLimit = jobs.launch {
                 delay(25 * 60 * 1000L)
@@ -209,9 +214,6 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun recordingAmplitude(): Int = lastPeak
-
-    /** Cached visual offset in [-1, 1], positive up. This is loudness motion, not pitch or source direction. */
-    internal fun recordingVerticalDrift(): Float = lastVerticalDrift
 
     internal var shortRecording by mutableStateOf<Lecture?>(null)
         private set
@@ -228,6 +230,7 @@ class MainActivity : ComponentActivity() {
         shortRecording = null
         runCatching { store.deletePermanently(lecture.id) }
         lectures = store.list()
+        newNote = if (lectures.any { it.id == lecture.id }) NewNoteSession.Saved(lecture.id) else NewNoteSession.Discarded
         message = "Recording discarded."
     }
 
@@ -238,14 +241,13 @@ class MainActivity : ComponentActivity() {
         recordingLimit?.cancel()
         recordingLimit = null
         meterJob?.cancel()
-        meterJob = null
         lastPeak = 0
-        lastVerticalDrift = 0f
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val saved = runCatching { recorder.stop() }
         lectures = store.list()
         var lecture = saved.getOrNull()
         if (lecture == null) {
+            newNote = NewNoteSession.NotSaved
             message = "The recording could not be finalized. Try recording again."
             return
         }
@@ -255,6 +257,7 @@ class MainActivity : ComponentActivity() {
             lecture = lecture.copy(folder = recordingFolder).also(store::save)
             lectures = store.list()
         }
+        newNote = NewNoteSession.Saved(lecture.id)
         // An accidental tap is not a lecture: the student decides before it is kept or sent.
         if (send && heldMs < SHORT_RECORDING_MS) { shortRecording = lecture; return }
         // Processing never waits on a choice: send straight away, to the folder's course or to the Inbox.
