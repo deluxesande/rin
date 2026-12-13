@@ -68,6 +68,49 @@ console.log(JSON.stringify({fixed, rotated, distinct, missing}));
         self.assertIn(429, observed["distinct"], "The second peer must also be throttled")
         self.assertEqual(observed["missing"], 503, "Missing peer must not fall back to client headers")
 
+    def test_trusted_proxy_rate_buckets(self):
+        script = r'''
+import service from "./index.ts";
+import { pool } from "./auth.ts";
+async function attempt(clientIp, proxySecret) {
+    const headers = {"content-type": "application/json"};
+    if (clientIp !== null) headers["x-rin-client-ip"] = clientIp;
+    if (proxySecret !== null) headers["x-rin-proxy-secret"] = proxySecret;
+    const req = new Request("http://test.invalid/api/auth/sign-in/email", {method: "POST", body: "{}", headers});
+    const response = await service.fetch(req, {requestIP() {
+        return {address: "172.18.0.2", family: "IPv4", port: 12345};
+    }});
+    await response.text();
+    return response.status;
+}
+const secret = process.env.TRUSTED_PROXY_SECRET;
+const clientA = [];
+for (let i = 0; i < 5; i++) clientA.push(await attempt("198.51.100.10", secret));
+const clientB = [];
+for (let i = 0; i < 5; i++) clientB.push(await attempt("198.51.100.11", secret));
+const unauth = [];
+for (let i = 0; i < 5; i++) unauth.push(await attempt(`198.51.100.${20 + i}`, "wrong-proxy-secret-012345678901234567"));
+const badIp = await attempt("not-an-ip", secret);
+await pool.end();
+console.log(JSON.stringify({clientA, clientB, unauth, badIp}));
+'''
+        result = subprocess.run(["bun", "--no-env-file", "--eval", script], cwd=ROOT / "auth-service",
+                                env={"PATH": os.environ["PATH"], "HOME": "/tmp",
+                                     "DATABASE_URL": os.environ["DATABASE_URL"],
+                                     "BETTER_AUTH_URL": "http://test.invalid",
+                                     "BETTER_AUTH_SECRET": "isolated-rate-limit-check-secret-0123456789",
+                                     "TRUSTED_PROXY_SECRET": "trusted-caddy-proxy-secret-0123456789abcdef"},
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, f"Trusted proxy probe failed: {result.stderr}")
+        observed = json.loads(result.stdout)
+        self.assertEqual(observed["clientA"][:3], [400] * 3)
+        self.assertIn(429, observed["clientA"], "First proxied client must be throttled")
+        self.assertEqual(observed["clientB"][:3], [400] * 3, "Second proxied client must get its own bucket")
+        self.assertIn(429, observed["clientB"], "Second proxied client must also be throttled")
+        self.assertEqual(observed["unauth"][:3], [400] * 3)
+        self.assertIn(429, observed["unauth"], "Wrong proxy secret must fall back to proxy peer bucket")
+        self.assertEqual(observed["badIp"], 429, "Malformed forwarded IP must fall back to exhausted proxy peer bucket")
+
     def test_s08_removed_signing_key(self):
         key = ed25519.Ed25519PrivateKey.generate()
         replacement = ed25519.Ed25519PrivateKey.generate()

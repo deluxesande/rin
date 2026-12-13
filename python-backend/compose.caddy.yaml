@@ -1,0 +1,72 @@
+# Production/hosted HTTPS override:
+#   docker compose -f compose.yaml -f compose.caddy.yaml --env-file .env up -d --build
+#
+# Exposes only Caddy (:80, :443), unpublishes raw auth/API/MinIO ports, and puts Better Auth + FastAPI
+# behind https://${RIN_DOMAIN} and MinIO presigned uploads/downloads behind https://${S3_DOMAIN}.
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      RIN_DOMAIN: ${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      S3_DOMAIN: ${S3_DOMAIN:?set S3_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      TRUSTED_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:?set TRUSTED_PROXY_SECRET in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      auth:
+        condition: service_started
+      api:
+        condition: service_started
+      minio:
+        condition: service_started
+
+  minio:
+    ports: !override
+      - "127.0.0.1:9001:9001"  # object API :9000 is reached only via Caddy; console stays loopback-only
+
+  setup:
+    environment:
+      AUTH_ISSUER: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      AUTH_AUDIENCE: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      S3_PUBLIC_ENDPOINT: ${S3_DOMAIN:?set S3_DOMAIN in .env}
+      S3_SECURE: "true"
+
+  auth-setup:
+    environment:
+      BETTER_AUTH_URL: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+
+  auth:
+    ports: !override []
+    environment:
+      BETTER_AUTH_URL: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      TRUSTED_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:?set TRUSTED_PROXY_SECRET in .env}
+
+  api:
+    ports: !override []
+    command: fastapi run main.py --host 0.0.0.0 --port 8000
+    environment:
+      AUTH_ALLOW_INSECURE_DEV: "false"
+      AUTH_ISSUER: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      AUTH_AUDIENCE: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      S3_PUBLIC_ENDPOINT: ${S3_DOMAIN:?set S3_DOMAIN in .env}
+      S3_SECURE: "true"
+
+  workers:
+    command: python -m workers
+    environment:
+      AUTH_ISSUER: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      AUTH_AUDIENCE: https://${RIN_DOMAIN:?set RIN_DOMAIN in .env}
+      S3_PUBLIC_ENDPOINT: ${S3_DOMAIN:?set S3_DOMAIN in .env}
+      S3_SECURE: "true"
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -20,7 +20,7 @@ GET /transcripts/{id}/chunks         → text chunk by chunk with its time in th
 GET /jobs/{job_id}/...               → one segment: status, chunks, text, audio
 ```
 
-Run it: `docker compose --env-file .env up -d --build` starts Postgres, MinIO, the API (port 8000) and the workers. The API reloads on code changes and the workers restart on code changes.
+Run it: `docker compose --env-file .env up -d --build` starts Postgres, MinIO, the API (port 8000) and the workers. The API reloads on code changes and the workers restart on code changes. For hosted HTTPS behind Caddy (`https://<RIN_DOMAIN>` for API + `/api/auth/*`, and `https://<S3_DOMAIN>` for MinIO presigned uploads/downloads), run `docker compose -f compose.yaml -f compose.caddy.yaml --env-file .env up -d --build` with `RIN_DOMAIN`, `S3_DOMAIN`, `ACME_EMAIL`, and `TRUSTED_PROXY_SECRET` set in `.env`.
 
 ## Conventions
 

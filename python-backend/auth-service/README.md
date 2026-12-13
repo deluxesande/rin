@@ -24,10 +24,12 @@ The JWT expires after 15 minutes; repeat call 3 with a valid session to obtain a
 Auth validation uses Better Auth's native error format; the Python API uses `{"error":"..."}`.
 Email verification and password recovery delivery are not configured.
 
-Rate limiting and session IP tracking use only Bun's socket peer (`server.requestIP`). The entrypoint replaces
-`x-rin-client-ip` on every request; Better Auth ignores client-supplied forwarded-IP headers. Requests without a
-socket peer receive 503. Run the Bun entrypoint, not a direct Hono/Better Auth handler, to preserve this boundary.
-Clients behind the same NAT or reverse proxy share a rate-limit bucket; forwarded headers cannot split it.
+Rate limiting and session IP tracking use only Bun's socket peer (`server.requestIP`) by default. The entrypoint
+replaces `x-rin-client-ip` on every request; Better Auth ignores client-supplied forwarded-IP headers. Requests without
+a socket peer receive 503. Run the Bun entrypoint, not a direct Hono/Better Auth handler, to preserve this boundary.
+When deployed behind Caddy (`compose.caddy.yaml`), set `TRUSTED_PROXY_SECRET` (at least 32 characters) in both Caddy
+and `auth` so only Caddy's `X-Rin-Client-IP` (`{remote_host}`) is accepted for per-client rate limiting while internal
+calls without the secret (such as `api` fetching `/api/auth/jwks`) continue using the socket peer.
 
 Development: `bun install --frozen-lockfile`, `bun run check`. The lockfile pins both the service and migration CLI.
 Live end-to-end check from the repository root: `uv run --env-file .env python -m tests.api.check_auth_live`.

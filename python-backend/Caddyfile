@@ -1,0 +1,50 @@
+# Hosted HTTPS reverse proxy for Rin:
+#   docker compose -f compose.yaml -f compose.caddy.yaml --env-file .env up -d --build
+#
+# Required env: RIN_DOMAIN (API + auth origin), S3_DOMAIN (MinIO subdomain),
+#               ACME_EMAIL (TLS cert contact), TRUSTED_PROXY_SECRET (>=32 chars).
+{
+	email {$ACME_EMAIL}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+}
+
+{$RIN_DOMAIN} {
+	import security_headers
+
+	handle /api/auth/* {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy auth:3000 {
+			# Pass Caddy's real TLS peer IP and shared secret so auth-service rate limits per client.
+			header_up X-Rin-Client-IP {remote_host}
+			header_up X-Rin-Proxy-Secret {$TRUSTED_PROXY_SECRET}
+		}
+	}
+
+	handle {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:8000
+	}
+}
+
+# MinIO stays on a dedicated subdomain so S3 SigV4 presigned URLs preserve exact Host and /<bucket> paths.
+{$S3_DOMAIN} {
+	import security_headers
+
+	# Covers 50 MB audio segment presigned POSTs plus multipart overhead.
+	request_body {
+		max_size 55MB
+	}
+	reverse_proxy minio:9000
+}
