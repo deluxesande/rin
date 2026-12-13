@@ -54,16 +54,15 @@ Paper and search use 12 dp corners. Give the folder back a tab silhouette and th
 - **Lecture preview:** title, real notes excerpt if available, state, and date. The open lecture keeps upload or processing controls visible until there is finished text to read.
 - **Recorder:** tap or hold the centered mic to start; tap the same mic again to stop and save. The icon keeps the same shape, size and weight in both states; only the disc behind it becomes the orb. The library remains undimmed behind the localized bottom light. No visible recording text, timer, or extra buttons. Screen readers announce recording state and the stop/save action; Android Back also stops and saves. Reduced motion keeps the light static.
 
-- **Actions:** every note and folder has a "…" button and responds to long-press with an action sheet that rises on a critically damped spring: Move to folder, Rename, Share, Delete (notes); Rename, New folder, Share, Delete folder (folders). A sheet hands over to the next after its exit, never overlapping. Deleting is recoverable: the local copy is held aside with an Undo toast. The backend has no delete or move yet, so only local folders and local delete are real; the rest are interface only.
+- **Actions:** every note and folder has a "…" button and responds to long-press with an action sheet that rises on a critically damped spring: Move to folder, Rename, Share, Delete (notes); Rename, New folder, Share, Delete folder (folders). A sheet hands over to the next after its exit, never overlapping. Offer Undo for individual recordings that have not been uploaded. See the [Android guide](android-client/README.md#deleting-a-folder) for the folder deletion rules.
 - **Feedback without words:** success is a check that pops in and fades, with no text. Words appear only for errors and for Undo. Toasts sit at the top, clear of the nav bar and orb. Starting and stopping a recording, and opening a sheet, give a light haptic tick.
-- **Status:** a lecture's progress is a line that fills (Saved, Sent, Processing, Ready), with the current step pulsing while work is in flight, instead of explanatory paragraphs.
+- **Status:** show **Saved on device**, **Uploading**, **Processing**, and **Notes ready** as steps on a progress line. Pulse the current step while work is in flight. Do not present a transfer acknowledgment as a finished note.
 
 - **Empty states:** a centred icon tile that floats gently, a title, at most one short line, and one action. Search with no results uses the search icon; an empty library uses the mic; no folders uses the folder.
-- **Recording pipeline:** stopping a recording never asks a question. A recording made inside a folder is filed there; otherwise it goes to an automatic Inbox. Either way it uploads and starts processing immediately, and finished notes appear on their own with a wordless check. Sorting into a folder is optional and can happen later.
+- **Recording pipeline:** follow the [Android guide](android-client/README.md#record-and-send) for filing and upload behavior. Show a wordless check when notes are ready.
 
 - **Profile and settings:** the profile button (the student's initial, or a person icon when signed out) sits at the top right of Library, Notes, Courses and Settings, and opens Account (sign-in and server). The fourth nav slot is Settings: microphone, automatic processing, theme (Auto, Light, Dark), haptics, and a developer section in debug builds. Preferences apply immediately and are remembered.
 
 ## Do's and Don'ts
 
-- Distinguish **Saved on device**, **Uploading**, **Processing**, and **Notes ready**. Do not style a transfer acknowledgment as a finished document.
 - Keep the notes and transcript at reading size, not at preview size. Use the native Back behavior and keep tap targets at least 48 dp.

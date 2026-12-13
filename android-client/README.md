@@ -1,6 +1,6 @@
 # Rin for Android
 
-The Android app currently provides a course library, a foreground lecture recorder, and a reader for processed notes and transcripts. The planned revision workflow adds past papers, topic browsing, links to relevant lecture notes, and a two-phone audio sharing prototype. [Product scope](../PRODUCT.md) · [Rin API](../python-backend/API.md)
+See the [product scope](../PRODUCT.md) for planned features and the [API reference](../python-backend/API.md) for endpoint contracts.
 
 ## Build and install
 
@@ -14,14 +14,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Record and send
 
-1. Tap or hold the centered **mic** icon and grant microphone access. A neutral light field rises from the bottom while recording. Tap the same mic again (or press Android Back) to stop and save. This works offline; the file is saved as mono AAC in an `.m4a` container in app-private storage.
-2. In **Account**, enter the Rin API origin and Better Auth origin and sign in with an existing student account. Use HTTPS for both origins and for the object store. Make sure at least one course is available on the server.
-3. Open the recording, choose a course, and tap **Send to Rin**. Recordings made inside a course while signed in are submitted when you tap the mic again to stop. If a request fails, reopen the recording and tap **Send to Rin** to retry.
-4. The note appears automatically when processing finishes. **Notes** renders Markdown; **Transcript** stays plain text. Use `<u>…</u>` for inline underline.
+1. Tap or hold the centered **mic** and grant microphone access. Tap the mic again (or press Android Back) to stop. The app saves mono AAC in an `.m4a` file on the phone even when offline. Recordings shorter than three seconds prompt you to keep or discard them after a normal stop.
+2. To process a recording, sign in under **Account** with the Rin API and Better Auth origins. Use HTTPS for both origins and the object store outside local debug testing.
+3. If signed in with **Process automatically** enabled, a normal stop submits the recording to its assigned course or creates and uses your **Inbox** if none is assigned. Otherwise, open the saved recording, choose a course, and tap **Send to Rin**. Use the same action to retry a failed upload. Moving an uploaded recording changes its filing on the phone, not its course on the server.
+4. The note appears automatically when processing finishes. **Notes** renders Markdown (including `<u>…</u>` for inline underline); **Transcript** stays plain text.
 
 The app creates a transcript, registers sequence `0`, posts the file directly to the signed storage URL, confirms the job, and declares `expected_segments: 1`. A retry reuses the recorded transcript ID and segment sequence once they have been saved. If the very first create request commits on the server but its response never reaches the phone, the current server API cannot deduplicate a retry of that create request. Local audio is retained after submission. Server/auth tokens are kept in memory; sign in again after restarting the app to see account-bound recordings.
 
-Debug builds allow HTTP only for Android emulator host/loopback addresses. The defaults are `http://10.0.2.2:8000` (API) and `http://10.0.2.2:3000` (auth). The URL in each signed storage form must also be reachable from the emulator; for local MinIO, set the development server's `S3_PUBLIC_ENDPOINT` accordingly. Do not use cleartext with real accounts or on a phone over a shared network.
+Debug builds allow HTTP only for loopback and the Android emulator's host alias (`10.0.2.2`). The default API and auth origins use `127.0.0.1` on ports 8000 and 3000. Signed storage URLs must also be reachable from the device; set the backend's `S3_PUBLIC_ENDPOINT` to the matching host and port.
 
 ## Emulator smoke test
 
@@ -35,7 +35,7 @@ Run `python3 tools/smoke_server.py` from `android-client/` and install the debug
 
 ## Deleting a folder
 
-Confirming **Delete folder** permanently removes the folder and its notes and audio. Nothing is moved to Inbox. For uploaded notes, Android waits for the server to accept deletion before removing local files. If the request fails or a note is processing, retry later; the files stay on this phone. Shared courses cannot be deleted in the app.
+Confirming **Delete folder** permanently removes the folder and its notes and audio. Nothing is moved to Inbox. For uploaded notes, Android waits for the server to accept deletion before removing local files. If the request fails or a note is processing, retry later; the files stay on this phone. This action applies to local folders only; it does not delete a server course.
 
 ## Activity
 
@@ -48,10 +48,6 @@ This first slice captures one foreground recording of up to 25 minutes. Leaving 
 ## Icons
 
 Interface icons are from [Reicon](https://reicon.dev) (Dev Chauhan, MIT License), converted to vector data in `RinIcons.kt`.
-
-## Where recordings go
-
-Stopping a recording uploads and processes it straight away, with no prompt. A recording made inside a folder is filed there; any other goes to an **Inbox** course that the app creates on first use. Move it to a folder whenever you like from its "..." menu (this changes where it is shown on the phone; the server keeps it under the course it was sent to). Short recordings (under 25 words) return the spoken words as the notes rather than generated text.
 
 ## Testing on a physical phone
 
