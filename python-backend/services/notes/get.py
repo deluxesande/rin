@@ -1,5 +1,6 @@
 from sqlalchemy import select
 
+from services.corrections.get import get_matcher
 from services.db.engine import connection
 from services.db.models import Job, LecturerHint, Topic, Transcript
 
@@ -16,4 +17,7 @@ def get_notes(transcript_id: str, student_id: str) -> dict | None:
             .outerjoin(Topic, Topic.id == LecturerHint.topic_id)
             .where(LecturerHint.transcript_id == transcript_id).order_by(LecturerHint.start_time, LecturerHint.id)
         ).mappings().all()
-    return {"status": status or "none", **lecture, "hints": [dict(hint) for hint in hints]}
+    matcher = get_matcher(student_id)
+    corrected = {key: (matcher.apply(value) if isinstance(value, str) else value) for key, value in lecture.items()}
+    corrected_hints = [{**hint, "quote": matcher.apply(hint["quote"])} for hint in hints]
+    return {"status": status or "none", **corrected, "hints": corrected_hints}

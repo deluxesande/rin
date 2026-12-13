@@ -16,6 +16,7 @@ from services.jobs.add import add_segment
 from services.jobs.update import finish_audio_job
 from services.notes.ask import Answer
 from services.units.add import add_unit
+from services.units.get import get_unit
 from tests.testdb import test_db
 from workers.text import process_next
 
@@ -44,15 +45,19 @@ with test_db(), patch("services.ai.gemini.generate", side_effect=generate), patc
 ):
     open_db()
     try:
-        add_unit("NOTES 1", "Notes")
         with connection() as db:
             db.execute(insert(Student), [{"id": owner, "name": "Owner"}, {"id": other, "name": "Other"}])
-            lecture = db.execute(insert(Transcript).values(student_id=owner, unit_id="NOTES 1").returning(Transcript.id)).scalar_one()
-            private = db.execute(insert(Transcript).values(student_id=other, unit_id="NOTES 1").returning(Transcript.id)).scalar_one()
-            topic = db.execute(insert(Topic).values(unit_id="NOTES 1", name="Trees").returning(Topic.id)).scalar_one()
+        add_unit(owner, "NOTES 1", "Notes")
+        unit = get_unit("NOTES 1", owner)
+        assert unit is not None
+        unit_id = unit["id"]
+        with connection() as db:
+            lecture = db.execute(insert(Transcript).values(student_id=owner, unit_id=unit_id).returning(Transcript.id)).scalar_one()
+            private = db.execute(insert(Transcript).values(student_id=other, unit_id=unit_id).returning(Transcript.id)).scalar_one()
+            topic = db.execute(insert(Topic).values(unit_id=unit_id, name="Trees").returning(Topic.id)).scalar_one()
             db.execute(insert(NoteChunk).values(student_id=other, transcript_id=private, seq=0, idx=0,
                 source_type="transcript", content="PRIVATE OTHER", content_hash="other", embedding=VECTOR))
-            db.execute(insert(Question).values(unit_id="NOTES 1", content="Describe trees", past_paper_year=2025,
+            db.execute(insert(Question).values(unit_id=unit_id, content="Describe trees", past_paper_year=2025,
                 marks=5, question_type="essay", embedding=VECTOR))
         job = add_segment(lecture, 0, ".m4a")
         with TestClient(app) as client:
@@ -82,7 +87,7 @@ with test_db(), patch("services.ai.gemini.generate", side_effect=generate), patc
                 assert answer.status_code == 200, answer.text
                 assert answer.json()["citations"] == [0]
                 assert all(source["transcript_id"] in (lecture, None) for source in answer.json()["sources"])
-            assert client.post("/ask", json={"question": "trees", "unit_id": "missing"}).json()["sources"] == []
+            assert client.post("/ask", json={"question": "trees", "unit_id": "missing"}).status_code == 404
             for body in [{"question": " "}, {"question": "x" * 2001}, {"question": "x", "limit": 9}]:
                 assert client.post("/ask", json=body).status_code == 422
             with patch("services.ai.gemini.generate", side_effect=RuntimeError("secret")):

@@ -9,9 +9,8 @@ from pydantic import BaseModel
 import settings
 from services.auth.student import CurrentStudent, current_student
 from services.jobs.add import register_segment
-from services.storage.s3 import presign_upload
 from services.transcripts.add import add_transcript
-from services.units.add import check_unit_text, normalize_code
+from services.units.add import check_unit_text
 
 router = APIRouter()
 
@@ -29,7 +28,7 @@ class SegmentIn(BaseModel):
 async def add_new_transcript(body: TranscriptIn, student: CurrentStudent = Depends(current_student)):
     if error := check_unit_text(body.unit_id):
         return JSONResponse({"error": error}, status_code=400)
-    transcript_id = await run_in_threadpool(add_transcript, normalize_code(body.unit_id), student.id)
+    transcript_id = await run_in_threadpool(add_transcript, body.unit_id, student.id)
     if transcript_id is None:
         return JSONResponse({"error": "Unit not found"}, status_code=404)
     return {"id": transcript_id}
@@ -44,7 +43,7 @@ async def add_new_segment(transcript_id: str, body: SegmentIn, student: CurrentS
     if not 0 <= body.seq < settings.MAX_SEGMENTS:
         return JSONResponse({"error": f"seq must be between 0 and {settings.MAX_SEGMENTS - 1}"}, status_code=400)
 
-    # 2. Check ownership, lecture closure and retry identity in one transaction.
+    # 2. Check ownership, lecture closure and retry identity in one transaction. The upload is signed inside it too.
     try:
         transcript_id = str(UUID(transcript_id))
     except ValueError:
@@ -53,7 +52,4 @@ async def add_new_segment(transcript_id: str, body: SegmentIn, student: CurrentS
     if job is None:
         error = "Transcript not found" if status == 404 else "Segment is outside the declared lecture"
         return JSONResponse({"error": error}, status_code=status)
-
-    # 4. Not uploaded yet: hand out a fresh upload URL. Already uploaded: nothing to send.
-    upload = await run_in_threadpool(presign_upload, job["object_key"]) if job["status"] == "uploading" else None
-    return {"job_id": job["id"], "status": job["status"], "upload": upload}
+    return {"job_id": job["id"], "status": job["status"], "upload": job["upload"]}

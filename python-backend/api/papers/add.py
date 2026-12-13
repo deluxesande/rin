@@ -9,7 +9,7 @@ import settings
 from services.auth.student import CurrentStudent, current_student
 from services.papers.add import add_paper
 from services.storage.s3 import presign_upload
-from services.units.add import check_unit_text, normalize_code
+from services.units.add import check_unit_text
 
 router = APIRouter()
 
@@ -29,7 +29,7 @@ async def add_new_paper(body: PaperIn, student: CurrentStudent = Depends(current
         raise HTTPException(400, "Please upload a PDF file")
     if not 1990 <= body.year <= datetime.now(timezone.utc).year + 1:
         raise HTTPException(400, "Year must be between 1990 and next year")
-    paper = await run_in_threadpool(add_paper, normalize_code(body.unit_id), student.id, body.year, Path(body.filename).name)
+    paper = await run_in_threadpool(add_paper, body.unit_id, student.id, body.year, Path(body.filename).name)
     if paper is None:
         raise HTTPException(404, "Unit not found")
     # 2. Storage enforces the paper-specific limit.

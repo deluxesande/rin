@@ -5,3 +5,4 @@ jobs.db*
 uploads/
 processed/
 models/
+.benchmark-data/

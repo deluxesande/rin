@@ -11,6 +11,7 @@ from services.ai import gemini
 from services.db.engine import connection
 from services.db.models import CourseUnit, Job, Question, Topic
 from services.storage.s3 import client as storage
+from services.units.get import resolve_unit
 from tests.security.edge_support import EdgeCase, VECTOR
 from workers import paper
 
@@ -74,22 +75,24 @@ class Workers(EdgeCase):
             self.assertTrue(all(q.embedding is not None for q in questions))
 
     def test_deleted_unit_mid_job(self):
+        unit_id = resolve_unit(self.unit, self.owner)
         job = self.queued_paper()
         def generate(*args, **kwargs):
             with connection() as db:
-                db.execute(delete(CourseUnit).where(CourseUnit.id == self.unit))
+                db.execute(delete(CourseUnit).where(CourseUnit.id == unit_id))
             return extraction(1)
         with patch.object(gemini, "generate", side_effect=generate):
             self.run_worker()
         with connection() as db:
             self.assertIsNone(db.execute(select(Job.id).where(Job.id == job["job_id"])).first())
-            self.assertIsNone(db.execute(select(Question.id).where(Question.unit_id == self.unit)).first())
-            self.assertIsNone(db.execute(select(Topic.id).where(Topic.unit_id == self.unit)).first())
+            self.assertIsNone(db.execute(select(Question.id).where(Question.unit_id == unit_id)).first())
+            self.assertIsNone(db.execute(select(Topic.id).where(Topic.unit_id == unit_id)).first())
         self.assertFalse(paper.process_next(), "Deleted parent must not leave a poison queued job")
 
     def test_deleted_topic_mid_job(self):
+        unit_id = resolve_unit(self.unit, self.owner)
         with connection() as db:
-            topic = db.execute(insert(Topic).values(unit_id=self.unit, name="Trees").returning(Topic.id)).scalar_one()
+            topic = db.execute(insert(Topic).values(unit_id=unit_id, name="Trees").returning(Topic.id)).scalar_one()
         job = self.queued_paper()
         def generate(*args, **kwargs):
             with connection() as db:

@@ -3,9 +3,9 @@ from functools import partial
 import httpx
 from fastapi.testclient import TestClient
 
-import api.transcripts.add as transcript_api
 import main
 import settings
+from services.jobs import add as job_add
 from tests.testdb import test_db
 from tests.teststorage import test_bucket
 
@@ -46,7 +46,7 @@ with test_db(), test_bucket(), TestClient(main.app, headers={"Authorization": f"
     assert segment().json()["upload"] is None  # already uploaded: no new upload URL
 
     # 4. Storage itself refuses a file over the cap
-    transcript_api.presign_upload = partial(transcript_api.presign_upload, max_bytes=50)
+    job_add.presign_upload = partial(job_add.presign_upload, max_bytes=50)
     big = segment(seq=1).json()["upload"]
     assert httpx.post(big["url"], data=big["fields"], files={"file": ("a.m4a", b"x" * 100)}).status_code == 400
     assert [s["seq"] for s in client.get(f"/transcripts/{transcript_id}").json()["segments"]] == [0, 1]

@@ -13,14 +13,17 @@ from services.db.engine import close_db, connection, open_db
 from services.db.models import Chunk, Job, NoteChunk, Transcript
 from services.transcripts.update import rebuild_transcript
 from services.units.add import add_unit
+from services.units.get import get_unit
 from tests.testdb import test_db
 
 
 def measure(segment_count: int, repetitions: int) -> dict:
-    unit = "BENCH REBUILD"
-    add_unit(unit, "Transcript rebuild benchmark")
+    code = "BENCH REBUILD"
+    add_unit(settings.DEV_STUDENT_ID, code, "Transcript rebuild benchmark")
+    unit = get_unit(code, settings.DEV_STUDENT_ID)
+    assert unit is not None
     with connection() as db:
-        lecture = db.execute(insert(Transcript).values(student_id=settings.DEV_STUDENT_ID, unit_id=unit)
+        lecture = db.execute(insert(Transcript).values(student_id=settings.DEV_STUDENT_ID, unit_id=unit["id"])
             .returning(Transcript.id)).scalar_one()
         jobs = [str(uuid4()) for _ in range(segment_count)]
         db.execute(insert(Job), [{"id": job, "object_key": "", "transcript_id": lecture,
