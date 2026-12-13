@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putBoolean("mic_readout", on).apply()
     }
     @Volatile private var lastPeak = 0
+    @Volatile private var lastVerticalDrift = 0f
     private var meterJob: Job? = null
 
     internal fun micChoices(): List<MicChoice> {
@@ -190,7 +191,15 @@ class MainActivity : ComponentActivity() {
             recordingSince = SystemClock.elapsedRealtime()
             // One reader of the recorder's peak meter: it resets on every read, so the orb and the debug readout share this.
             meterJob?.cancel()
-            meterJob = jobs.launch { while (true) { lastPeak = recorder.peakAmplitude(); delay(33) } }
+            meterJob = jobs.launch {
+                val drift = RecordingPeakDrift()
+                while (true) {
+                    val peak = recorder.peakAmplitude().coerceIn(0, 32767)
+                    lastPeak = peak
+                    lastVerticalDrift = drift.update(peak)
+                    delay(33)
+                }
+            }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             recordingLimit = jobs.launch {
                 delay(25 * 60 * 1000L)
@@ -200,6 +209,9 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun recordingAmplitude(): Int = lastPeak
+
+    /** Cached visual offset in [-1, 1], positive up. This is loudness motion, not pitch or source direction. */
+    internal fun recordingVerticalDrift(): Float = lastVerticalDrift
 
     internal var shortRecording by mutableStateOf<Lecture?>(null)
         private set
@@ -226,7 +238,9 @@ class MainActivity : ComponentActivity() {
         recordingLimit?.cancel()
         recordingLimit = null
         meterJob?.cancel()
+        meterJob = null
         lastPeak = 0
+        lastVerticalDrift = 0f
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val saved = runCatching { recorder.stop() }
         lectures = store.list()
