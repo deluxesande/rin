@@ -348,12 +348,13 @@ def exercise(client, fixtures, lectures, workers, completed, context, roles, fau
         time.sleep(delay)
         print("Submitting delayed tails", file=sys.stderr)
         submitted.update(upload_wave(len(fixtures) - 1))
+        contention_paper = contention = None
         if note_probe:
             print("Waiting for an active notes claim before submitting the contention probe", file=sys.stderr)
             contention_paper, contention = probe_during_notes(client, lectures, workers, deadline)
         papers = [first_paper, *more_papers.result()]
-        if note_probe:
-            papers = sorted([*papers, contention_paper], key=lambda paper: paper[1])
+        if contention_paper:
+            papers = sorted([*papers, contention_paper], key=lambda entry: entry[1])
         submitted.update(papers)
     last_upload = max(submitted.values())
     print("Waiting for audio, paper, and notes to drain", file=sys.stderr)
@@ -371,7 +372,7 @@ def exercise(client, fixtures, lectures, workers, completed, context, roles, fau
     waits = [done[job_id]["queue_seconds"] for job_id in submitted if done[job_id]["kind"] == "paper"]
     metrics["paper_queue_wait"] = distribution(waits)
     metrics["papers_over_target"] = sum(wait > PAPER_TARGET_SECONDS for wait in waits)
-    if note_probe:
+    if contention_paper and contention:
         wait = done[contention_paper[0]]["queue_seconds"]
         metrics["paper_during_notes"] = {**contention, "queue_seconds": round(wait, 3),
             "over_target": wait > PAPER_TARGET_SECONDS}

@@ -67,7 +67,7 @@ def seed(audio):
     student = str(uuid4())
     with connection() as db:
         db.execute(insert(Student).values(id=student, name="Benchmark"))
-    add_unit(UNIT, "Mixed queue benchmark")
+    add_unit(student, UNIT, "Mixed queue benchmark")
     audio_ids = []
     for _ in range(WORKERS):
         lecture = add_transcript(UNIT, student)
