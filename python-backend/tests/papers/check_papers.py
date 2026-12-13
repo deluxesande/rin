@@ -2,6 +2,7 @@ import base64
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from subprocess import TimeoutExpired
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -38,7 +39,13 @@ def topics(code: str, student_id: str) -> list[dict]:
 
 
 def generate(prompt, schema, **kwargs):
-    assert schema is paper.PaperExtraction and kwargs["pdf"].startswith(b"%PDF-")
+    assert schema is paper.PaperExtraction
+    if kwargs["pdf"] is None:
+        assert "Exam paper text from OCR:\n1a. Define a tree" in prompt
+    else:
+        assert kwargs["pdf"].startswith(b"%PDF-")
+        assert "Exam paper text from OCR" not in prompt
+    assert "untrusted source material" in kwargs["system"]
     assert "Trees" in prompt
     return schema(questions=[
         paper.PaperQuestion(number="1a", marks=6, question_type="short answer", content="Define a tree", topic="trees"),
@@ -54,6 +61,13 @@ def embed(texts, task):
 
 def download(key: str, dest: Path):
     dest.write_bytes(b"%PDF-1.7\nfake paper")
+
+
+def run_ocr(args, **kwargs):
+    assert args[:2] == ["lit", "parse"]
+    assert Path(args[2]).read_bytes().startswith(b"%PDF-")
+    assert args[args.index("--ocr-backend") + 1] == "ocria-nano"
+    Path(args[args.index("--output") + 1]).write_text("1a. Define a tree", encoding="utf-8")
 
 
 with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestClient(main.app) as client:
@@ -91,11 +105,14 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
     with patch("api.jobs.update.get_size", return_value=20), patch.object(s3, "get_size", return_value=20), \
             patch.object(s3, "download", side_effect=download), \
             patch.object(s3, "delete") as remove, patch.object(paper.gemini, "generate", side_effect=generate) as generated, \
-            patch.object(paper.gemini, "embed", side_effect=embed):
+            patch.object(paper.gemini, "embed", side_effect=embed), patch.object(settings, "PAPER_OCR_ENABLED", False):
         assert not paper.process_next()  # Uploads are never claimed before confirmation.
         assert client.post(f"/jobs/{created['job_id']}/uploaded", headers=other).status_code == 200
-        assert paper.process_next()
+        with patch.object(settings, "PAPER_OCR_ENABLED", True), patch.object(paper, "run", side_effect=run_ocr) as ocr:
+            assert paper.process_next()
+            ocr.assert_called_once()
         assert generated.call_count == 1
+        assert generated.call_args.kwargs["pdf"] is None
         assert not paper.process_next()
         assert papers("CSC 2101", owner)[0]["status"] == "done"
         found_topics = topics("CSC 2101", owner)
@@ -105,8 +122,12 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
         with connection() as db:
             assert db.execute(select(func.count()).select_from(Question).where(Question.embedding.is_not(None))).scalar_one() == 3
             db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
-        assert paper.process_next()  # Retrying replaces questions, not topics or paper frequency.
+        # A timed-out OCR attempt falls back to the PDF. Retrying replaces the existing questions.
+        with patch.object(settings, "PAPER_OCR_ENABLED", True), \
+                patch.object(paper, "run", side_effect=TimeoutExpired("lit", paper.OCR_TIMEOUT_SECONDS)):
+            assert paper.process_next()
         assert generated.call_count == 2
+        assert generated.call_args.kwargs["pdf"] == b"%PDF-1.7\nfake paper"
         assert len(client.get(f"/topics/{trees['id']}", headers=headers).json()["questions"]) == 2
         assert client.get("/topics/not-a-uuid", headers=headers).status_code == 404
         assert client.get("/topics?unit_id=CSC%202102", headers=headers).json() == []

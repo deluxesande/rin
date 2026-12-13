@@ -14,6 +14,7 @@ MAX_SEGMENTS = 500
 
 PAPER_SUFFIXES = {".pdf"}
 MAX_PAPER_BYTES = 20 * 1024 * 1024  # a scanned 10 page paper is a few MB; Gemini takes inline PDFs up to 20 MB
+PAPER_OCR_ENABLED = os.environ.get("PAPER_OCR_ENABLED", "false") == "true"
 
 # --- AUTH (Better Auth in auth-service/, this API only verifies its JWTs) ---
 # JWKS of the auth service (inside Compose: http://auth:3000/api/auth/jwks). Issuer and audience are its BETTER_AUTH_URL.

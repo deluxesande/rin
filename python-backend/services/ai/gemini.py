@@ -33,7 +33,7 @@ def generate[T: BaseModel](
     prompt: str, schema: type[T], *, system: str = "", model: str | None = None, pdf: bytes | None = None
 ) -> T:
     # Structured output: Gemini fills the Pydantic schema, so callers never parse free text
-    # A PDF goes in inline (Gemini reads scanned pages too, so no local PDF parsing)
+    # Gemini can read scanned pages when the caller attaches a PDF.
     contents: list = [types.Part.from_bytes(data=pdf, mime_type="application/pdf")] if pdf else []
     contents.append(prompt)
     response = client().models.generate_content(

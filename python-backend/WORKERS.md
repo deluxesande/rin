@@ -27,3 +27,16 @@ After changing `.env`, recreate the Compose workers so the new environment is ap
 ```sh
 docker compose --env-file .env up -d --force-recreate workers
 ```
+
+## Local OCR for past papers
+
+The paper worker can use LiteParse to run LlamaIndex's OCRia-nano 1.5 on CPU. It sends the extracted Markdown to Gemini for question and topic extraction. If OCR times out after 60 seconds, fails, or returns empty or oversized text, the worker sends the original PDF instead. Scanned formulas and figures may lose detail in the text path, so compare extraction on representative papers before enabling it for a deployment. [Model card](https://huggingface.co/llamaindex/OCRia-nano)
+
+From `python-backend/`, build the worker image and install the weights and ONNX Runtime into the Compose model volume. The download includes the model license. [Model license](https://huggingface.co/llamaindex/OCRia-nano/blob/main/LICENSE)
+
+```sh
+docker compose --env-file .env build workers
+docker compose --env-file .env run --rm --no-deps workers lit models pull ocria-nano@1.5.0
+```
+
+Set `PAPER_OCR_ENABLED=true` in `.env`, then run `docker compose --env-file .env up -d --force-recreate workers`. The setting defaults to `false`.
