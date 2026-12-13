@@ -9,6 +9,21 @@ from pathlib import Path
 TRANSCRIPT = "00000000-0000-4000-8000-000000000101"
 JOB = "00000000-0000-4000-8000-000000000201"
 UNIT = "BIO 101"
+NOTES = """## How cells use energy
+
+**ATP** powers *active transport*. <u>Remember ATP</u>.
+
+- Cells store usable energy in ATP.
+- See [the course reading](https://example.org).
+
+| Molecule | Role |
+| --- | --- |
+| ATP | Energy transfer |
+
+```text
+ATP → ADP + phosphate
+```
+"""
 state = {"created": False, "audio": b"", "confirmed": False, "finished": False}
 
 
@@ -33,10 +48,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, {"id": "fixture-student", "name": "Rin Demo"})
             case "/units":
                 self.reply(200, [{"id": UNIT, "name": "Biology"}, {"id": "CSC 201", "name": "Data Structures"}])
+            case path if path.split("?", 1)[0] == "/transcripts":
+                self.reply(200, [{"id": TRANSCRIPT, "status": "done", "title": "Cellular energy",
+                                  "preview": "Cells store usable energy in ATP."}] if state["finished"] else [])
             case path if path == f"/transcripts/{TRANSCRIPT}":
                 self.reply(200, {"full_text": "Cells use the energy stored in ATP.", "segments": [{"status": "done"}]})
             case path if path == f"/transcripts/{TRANSCRIPT}/notes" and state["finished"]:
-                self.reply(200, {"status": "done", "title": "Cellular energy", "notes": "Cells store usable energy in ATP.\n\nATP powers processes such as active transport."})
+                self.reply(200, {"status": "done", "title": "Cellular energy", "notes": NOTES})
             case _:
                 self.reply(404)
 

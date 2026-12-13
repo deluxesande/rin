@@ -9,8 +9,15 @@ import java.net.URI
 import java.util.UUID
 
 internal data class Course(val id: String, val name: String)
-internal data class LectureContent(val status: String, val title: String, val notes: String, val transcript: String)
+internal data class LectureContent(
+    val status: String, val title: String, val notes: String, val transcript: String,
+    val canRetryNotes: Boolean = false, val transcriptComplete: Boolean = false,
+) {
+    /** A finished note never changes, so once it is complete it stays on the phone. */
+    val isComplete get() = status == "done" && transcriptComplete
+}
 internal data class Account(val id: String, val name: String, val courses: List<Course>)
+internal data class Correction(val id: String, val wrong: String, val right: String)
 
 internal class RinApi(apiAddress: String, authAddress: String, private val devStudent: String? = null) {
     private val api = address(apiAddress)
@@ -69,7 +76,38 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
             val confirmed = post("/jobs/$job/uploaded", "Confirm audio", JSONObject())
             check(confirmed.optString("status") in setOf("queued", "processing", "done")) { "The server did not accept this audio." }
         }
-        post("$base/finish", "Finish lecture", JSONObject().put("expected_segments", 1))
+        finishLecture(id)
+    }
+
+    fun finishLecture(id: String) {
+        post("/transcripts/${UUID.fromString(id)}/finish", "Finish lecture", JSONObject().put("expected_segments", 1))
+    }
+
+    fun deleteTranscripts(ids: List<String>) {
+        val transcriptIds = ids.map { UUID.fromString(it).toString() }.distinct()
+        transcriptIds.chunked(100).forEach { batch ->
+            json("$api/transcripts/bulk-delete", "Delete uploaded notes", authorization(),
+                JSONObject().put("transcript_ids", JSONArray(batch)),
+                conflictMessage = "A note is still processing. Try again later. Nothing was deleted from this phone.")
+        }
+    }
+
+    /** Every transcript this account still has on the server. An id missing here was deleted, possibly from another device. */
+    fun transcriptPreviews(): Map<String, LectureContent> {
+        val results = mutableMapOf<String, LectureContent>()
+        val pageSize = 100
+        var offset = 0
+        while (true) {
+            val rows = JSONArray(get("/transcripts?limit=$pageSize&offset=$offset"))
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val id = row.getString("id")
+                results[id] = LectureContent(row.optString("status"), row.text("title"), row.text("preview"), "")
+            }
+            if (rows.length() < pageSize) break
+            offset += pageSize
+        }
+        return results
     }
 
     fun content(id: String): LectureContent {
@@ -77,9 +115,12 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         val transcript = JSONObject(get(base))
         val notes = JSONObject(get("$base/notes"))
         val segments = transcript.optJSONArray("segments") ?: JSONArray()
-        val failed = (0 until segments.length()).any { segments.getJSONObject(it).optString("status") == "failed" }
-        return LectureContent(if (failed) "failed" else notes.optString("status"), notes.text("title"),
-            notes.text("notes"), transcript.text("full_text"))
+        val segmentStatuses = List(segments.length()) { segments.getJSONObject(it).optString("status") }
+        val failed = "failed" in segmentStatuses
+        val notesStatus = notes.optString("status")
+        return LectureContent(if (failed) "failed" else notesStatus, notes.text("title"),
+            notes.text("notes"), transcript.text("full_text"), canRetryNotes = !failed && notesStatus == "failed",
+            transcriptComplete = segmentStatuses.isNotEmpty() && segmentStatuses.all { it == "done" })
     }
 
     private fun token(): String {
@@ -93,21 +134,41 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     private fun authorization() = devStudent?.let { "Dev $it" } ?: "Bearer ${token()}"
     private fun get(path: String) = json("$api$path", "Load lecture data", authorization = authorization()).first
+
+    /** The student's own dictionary of corrections, applied by the server to every note. */
+    fun corrections(): List<Correction> {
+        val rows = JSONArray(get("/corrections"))
+        return List(rows.length()) { i -> rows.getJSONObject(i).let { Correction(it.getString("id"), it.text("wrong"), it.text("right")) } }
+    }
+
+    fun addCorrection(wrong: String, right: String): Correction {
+        val row = post("/corrections", "Save correction", JSONObject().put("wrong", wrong).put("right", right))
+        return Correction(row.getString("id"), row.text("wrong"), row.text("right"))
+    }
+
+    fun deleteCorrection(id: String) {
+        json("$api/corrections/${UUID.fromString(id)}", "Remove correction", authorization(), delete = true)
+    }
     private fun post(path: String, label: String, body: JSONObject) = JSONObject(json("$api$path", label, authorization(), body).first)
 
-    private fun json(url: String, label: String, authorization: String? = null, body: JSONObject? = null): Pair<String, String?> {
+    private fun json(
+        url: String, label: String, authorization: String? = null, body: JSONObject? = null,
+        conflictMessage: String? = null, delete: Boolean = false,
+    ): Pair<String, String?> {
         val connection = connect(url)
         try {
             connection.setRequestProperty("Accept", "application/json")
             authorization?.let { connection.setRequestProperty("Authorization", it) }
+            if (delete) connection.requestMethod = "DELETE"
             body?.let {
                 connection.requestMethod = "POST"
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.outputStream.use { stream -> stream.write(it.toString().toByteArray(Charsets.UTF_8)) }
             }
-            verify(connection, label)
-            return connection.inputStream.bufferedReader().use { it.readText() } to connection.getHeaderField("set-auth-token")
+            val status = verify(connection, label, conflictMessage)
+            val response = if (status == HttpURLConnection.HTTP_NO_CONTENT) "" else connection.inputStream.bufferedReader().use { it.readText() }
+            return response to connection.getHeaderField("set-auth-token")
         } finally {
             connection.disconnect()
         }
@@ -142,9 +203,11 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         }
     }
 
-    private fun verify(connection: HttpURLConnection, label: String) {
+    private fun verify(connection: HttpURLConnection, label: String, conflictMessage: String? = null): Int {
         val status = connection.responseCode
+        if (status == HttpURLConnection.HTTP_CONFLICT && conflictMessage != null) error(conflictMessage)
         if (status !in 200..299) error("$label failed (HTTP $status)." + if (status == 401) " Check your sign-in." else "")
+        return status
     }
 
     private fun connect(url: String): HttpURLConnection = (checkedUri(url).toURL().openConnection() as HttpURLConnection).apply {

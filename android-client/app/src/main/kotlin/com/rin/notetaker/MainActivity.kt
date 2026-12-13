@@ -27,6 +27,9 @@ import java.io.IOException
 
 private const val LOCAL_FOLDER = "local:"
 internal const val INBOX = "INBOX"
+private const val DICTIONARY_STALE = "dictionary_stale"
+/** A recording this short is most likely an accidental tap, so it asks before it is kept or sent. */
+internal const val SHORT_RECORDING_MS = 3000L
 private val quietSuccesses = setOf("Saved on this device.", "Upload accepted. Rin is processing the lecture.",
     "Signed out. Recordings stay on this device.")
 private const val DEV_STUDENT = "00000000-0000-4000-8000-00000000a0d1"
@@ -39,16 +42,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var recorder: VoiceRecorder
     private var api: RinApi? = null
     private var recordingLimit: Job? = null
-    private var folderPreview = false
-    private val previewCourse = Course("preview-bio", "Biology Lab · Demo")
-    private val previewLecture = Lecture("preview-cells", System.currentTimeMillis() - 86_400_000L,
-        previewCourse.id, submitted = true)
-    private val previewContent = LectureContent("done", "How cells make energy",
-        "Cells use ATP to carry energy. In lab we compared how yeast produces ATP with and without oxygen.",
-        "Today we’re looking at how cells make and use energy. ATP is the molecule that carries it.")
-    internal val libraryCourses get() = account?.courses.orEmpty() + localFolders + if (folderPreview) listOf(previewCourse) else emptyList()
-    internal val libraryLectures get() = lectures + if (folderPreview) listOf(previewLecture) else emptyList()
-    internal val isPreviewCourse get() = folderPreview && currentCourse == previewCourse
+    internal val libraryCourses get() = account?.courses.orEmpty() + localFolders
     internal var account by mutableStateOf<Account?>(null)
         private set
     internal var lectures by mutableStateOf(emptyList<Lecture>())
@@ -69,6 +63,8 @@ class MainActivity : ComponentActivity() {
     internal fun setHaptics(on: Boolean) { haptics = on; prefs.edit().putBoolean("haptics", on).apply() }
     internal fun setAutoProcess(on: Boolean) { autoProcess = on; prefs.edit().putBoolean("auto_process", on).apply() }
     internal var recordingSince by mutableStateOf<Long?>(null)
+        private set
+    internal var uploadingLectureId by mutableStateOf<String?>(null)
         private set
     internal var busy by mutableStateOf("")
         private set
@@ -150,6 +146,8 @@ class MainActivity : ComponentActivity() {
     internal fun isLocalFolder(course: Course) = course.id.startsWith(LOCAL_FOLDER)
     internal var content by mutableStateOf<Map<String, LectureContent>>(emptyMap())
         private set
+    private var previews by mutableStateOf<Map<String, LectureContent>>(emptyMap())
+    internal val libraryContent get() = previews + content
     private val prefs by lazy { getSharedPreferences("server", MODE_PRIVATE) }
     internal val savedApi get() = prefs.getString("api", if (BuildConfig.DEBUG) "http://127.0.0.1:8000" else "").orEmpty()
     internal val savedAuth get() = prefs.getString("auth", if (BuildConfig.DEBUG) "http://127.0.0.1:3000" else "").orEmpty()
@@ -166,17 +164,16 @@ class MainActivity : ComponentActivity() {
         themeMode = prefs.getInt("theme", 0)
         haptics = prefs.getBoolean("haptics", true)
         autoProcess = prefs.getBoolean("auto_process", true)
-        folderPreview = BuildConfig.DEBUG && intent.getBooleanExtra("rin.preview_folder", false)
-        if (folderPreview) content = mapOf(previewLecture.id to previewContent)
         store.purgeAllTrashed()
         lectures = store.list()
+        content = savedContent()
         loadFolders()
         enableEdgeToEdge()
         setContent { RinScreen(this) }
     }
 
     fun startRecording() {
-        if (recordingSince != null || busy.isNotEmpty() || isPreviewCourse) return
+        if (recordingSince != null || busy.isNotEmpty()) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             mic.launch(Manifest.permission.RECORD_AUDIO)
             return
@@ -204,8 +201,27 @@ class MainActivity : ComponentActivity() {
 
     internal fun recordingAmplitude(): Int = lastPeak
 
+    internal var shortRecording by mutableStateOf<Lecture?>(null)
+        private set
+
+    /** Keeps a short recording: sent like any other if processing is on, otherwise it stays on the phone. */
+    internal fun keepShortRecording() {
+        val lecture = shortRecording ?: return
+        shortRecording = null
+        if (api != null && autoProcess) sendRecording(lecture, lecture.unit.ifBlank { INBOX })
+    }
+
+    internal fun discardShortRecording() {
+        val lecture = shortRecording ?: return
+        shortRecording = null
+        runCatching { store.deletePermanently(lecture.id) }
+        lectures = store.list()
+        message = "Recording discarded."
+    }
+
     fun stopRecording(send: Boolean = true) {
-        if (recordingSince == null) return
+        val since = recordingSince ?: return
+        val heldMs = SystemClock.elapsedRealtime() - since
         recordingSince = null
         recordingLimit?.cancel()
         recordingLimit = null
@@ -225,6 +241,8 @@ class MainActivity : ComponentActivity() {
             lecture = lecture.copy(folder = recordingFolder).also(store::save)
             lectures = store.list()
         }
+        // An accidental tap is not a lecture: the student decides before it is kept or sent.
+        if (send && heldMs < SHORT_RECORDING_MS) { shortRecording = lecture; return }
         // Processing never waits on a choice: send straight away, to the folder's course or to the Inbox.
         if (send && api != null && autoProcess) sendRecording(lecture, lecture.unit.ifBlank { INBOX })
     }
@@ -236,6 +254,8 @@ class MainActivity : ComponentActivity() {
         account = user
         prefs.edit().putString("api", apiAddress.trim()).putString("auth", authAddress.trim()).apply()
         accountOpen = false
+        loadPreviews(client)
+        if (prefs.getBoolean(DICTIONARY_STALE, false)) refreshSavedNotes()
     }
 
     /** Debug builds only: pair with python-backend/compose.android-dev.yaml. */
@@ -244,6 +264,7 @@ class MainActivity : ComponentActivity() {
         val client = api ?: return@task
         val updated = runCatching { withContext(Dispatchers.IO) { client.account() } }.getOrElse { showToast(ToastKind.Error, "Could not refresh"); return@task }
         account = updated
+        loadPreviews(client)
     }
 
     fun devSignIn(apiAddress: String) = task("Connecting") {
@@ -254,6 +275,27 @@ class MainActivity : ComponentActivity() {
         account = user
         prefs.edit().putString("api", apiAddress.trim()).apply()
         accountOpen = false
+        loadPreviews(client)
+    }
+
+    private suspend fun loadPreviews(client: RinApi) {
+        val owner = owner()
+        val mine = lectures.filter { it.submitted && it.owner == owner && it.remoteId.isNotBlank() }
+        if (mine.isEmpty()) { previews = emptyMap(); return }
+        val server = withContext(Dispatchers.IO) { client.transcriptPreviews() }
+        // A finished note the server no longer has was deleted elsewhere, so it goes from this phone too.
+        val gone = mine.filter { it.saved != null && it.remoteId !in server }
+        if (gone.isNotEmpty()) {
+            val ids = gone.map { it.id }.toSet()
+            withContext(Dispatchers.IO) { gone.forEach { store.deletePermanently(it.id) } }
+            lectures = store.list()
+            content = content - ids
+        }
+        // Finished notes are already on the phone; only unfinished lectures take their status from the server.
+        previews = mine.filter { it.saved == null }.mapNotNull { lecture -> server[lecture.remoteId]?.let { lecture.id to it } }.toMap()
+        fetchMissingNotes(client, mine.filter { it.saved == null })
+        // A pull refresh can see a retry or a finished note from another device.
+        content = content.filterNot { (id, item) -> previews[id]?.let { it.status != item.status } == true }
     }
 
     private fun loadFolders() {
@@ -286,15 +328,56 @@ class MainActivity : ComponentActivity() {
         showToast(ToastKind.Success)
     }
 
-    internal fun deleteFolder(course: Course) {
-        if (localFolders.removeAll { it.id == course.id }) { folderTintIndex.remove(course.id); saveFolders() }
+    internal fun folderLectures(course: Course) = lectures.filter { it.folder.ifBlank { it.unit } == course.id }
+
+    internal fun deleteFolder(course: Course) = task("Deleting folder") {
+        if (!isLocalFolder(course) || localFolders.none { it.id == course.id }) return@task
+        val items = folderLectures(course)
+        if (items.any { !visible(it) }) {
+            showToast(ToastKind.Error, "This folder contains notes from another account. Move or delete those notes from that account first.")
+            return@task
+        }
+        deletePermanently(items)
+        localFolders.removeAll { it.id == course.id }
+        folderTintIndex.remove(course.id)
+        saveFolders()
         if (currentCourse?.id == course.id) currentCourse = null
         showToast(ToastKind.Success)
     }
 
-    /** Local only for now: the backend has no delete endpoint. The copy on this phone is recoverable for a few seconds. */
+    private suspend fun deletePermanently(items: List<Lecture>) {
+        val uploaded = items.filter { it.remoteId.isNotBlank() }
+        if (uploaded.isNotEmpty()) {
+            val client = api ?: error("Sign in to delete uploaded notes.")
+            val owner = owner()
+            check(uploaded.all { it.owner == owner }) { "Sign in to the original account and server to delete these notes." }
+            try {
+                withContext(Dispatchers.IO) { client.deleteTranscripts(uploaded.map { it.remoteId }) }
+            } catch (error: IOException) {
+                throw IllegalStateException("Server deletion couldn’t be confirmed. All recordings are still on this phone.", error)
+            }
+        }
+        try {
+            withContext(Dispatchers.IO) { items.forEach { store.deletePermanently(it.id) } }
+        } catch (error: IOException) {
+            throw IllegalStateException("Could not finish deleting from this phone. Try again.", error)
+        }
+        val ids = items.map { it.id }.toSet()
+        content = content - ids
+        previews = previews - ids
+        if (selected in ids) selected = null
+    }
+
     internal fun deleteLecture(lecture: Lecture) {
-        if (isPreviewLecture(lecture)) { showToast(ToastKind.Success); return }
+        if (busy.isNotBlank() || recordingSince != null) return
+        val current = lectures.firstOrNull { it.id == lecture.id && visible(it) } ?: return
+        if (current.remoteId.isNotBlank()) {
+            task("Deleting note") {
+                deletePermanently(listOf(current))
+                showToast(ToastKind.Success)
+            }
+            return
+        }
         store.trash(lecture.id)
         lectures = store.list()
         if (selected == lecture.id) selected = null
@@ -308,15 +391,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Files a note under a folder. An unsent note in a real course also sets where it will be sent. */
-    internal fun moveLecture(lecture: Lecture, course: Course) {
-        if (isPreviewLecture(lecture)) { showToast(ToastKind.Success); return }
-        val real = !isLocalFolder(course) && course != previewCourse
-        val updated = lecture.copy(folder = if (isLocalFolder(course)) course.id else "",
-            unit = if (real && !lecture.submitted) course.id else lecture.unit)
-        store.save(updated)
+    internal fun moveLecture(lecture: Lecture, course: Course): Boolean {
+        val current = lectures.firstOrNull { it.id == lecture.id && visible(it) } ?: return false
+        if (course !in libraryCourses || busy == "Deleting folder" || busy == "Deleting note") return false
+        if (busy == "Uploading") {
+            showToast(ToastKind.Error, "Wait for the upload to finish before moving this note.")
+            return false
+        }
+        // Once a server lecture exists, keep its course and change only the filing on this phone.
+        val unit = if (!isLocalFolder(course) && !current.submitted && current.remoteId.isBlank()) course.id else current.unit
+        val updated = current.copy(folder = course.id, unit = unit)
+        try {
+            store.save(updated)
+        } catch (_: IOException) {
+            showToast(ToastKind.Error, "Could not move this note. Try again.")
+            return false
+        }
         lectures = store.list()
         showToast(ToastKind.Success)
+        return true
     }
 
     /** Polls until the lecture is processed, so notes appear on their own. A check mark marks it done. */
@@ -329,8 +422,11 @@ class MainActivity : ComponentActivity() {
             try {
                 repeat(60) {
                     delay(4000)
+                    if (api !== client || lectures.none { it.id == lecture.id }) return@launch
                     val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: return@repeat
+                    if (api !== client || lectures.none { it.id == lecture.id }) return@launch
                     content = content + (lecture.id to result)
+                    remember(lecture.id, result)
                     if (result.status == "done" || result.status == "failed") {
                         showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
                         return@launch
@@ -348,22 +444,25 @@ class MainActivity : ComponentActivity() {
         account = null
         currentCourse = null
         selected = null
-        content = if (folderPreview) mapOf(previewLecture.id to previewContent) else emptyMap()
+        content = savedContent()
+        previews = emptyMap()
+        corrections = emptyList()
         accountOpen = false
         message = "Signed out. Recordings stay on this device."
     }
 
     internal fun openLecture(lecture: Lecture) {
         selected = lecture.id
-        if (!isPreviewLecture(lecture) && lecture.submitted && owner() == lecture.owner) {
+        // Fetched again whenever the phone has no saved copy, so corrections reach notes saved before they were made.
+        val saved = lectures.firstOrNull { it.id == lecture.id }?.saved
+        if (lecture.submitted && owner() == lecture.owner && saved?.isComplete != true) {
             refresh(lecture)
             if (content[lecture.id]?.status != "done") watch(lecture)
         }
     }
 
-    internal fun isPreviewLecture(lecture: Lecture) = folderPreview && lecture == previewLecture
-
     internal fun sendRecording(lecture: Lecture, course: String) = task("Uploading") {
+        uploadingLectureId = lecture.id
         val client = api ?: error("Sign in to send the recording.")
         val owner = owner()
         require(lecture.owner.isBlank() || lecture.owner == owner) { "Sign in to the original account and server to send this recording." }
@@ -390,9 +489,106 @@ class MainActivity : ComponentActivity() {
         require(lecture.owner == owner()) { "Sign in to the original account and server to check this lecture." }
         val result = withContext(Dispatchers.IO) { client.content(lecture.remoteId) }
         content = content + (lecture.id to result)
+        remember(lecture.id, result)
+    }
+
+    internal fun retryNotes(lecture: Lecture) = task("Retrying notes") {
+        val client = api ?: return@task
+        val result = content[lecture.id] ?: return@task
+        if (lecture.owner != owner() || !result.canRetryNotes) return@task
+        withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        content = content + (lecture.id to result.copy(status = "queued", canRetryNotes = false))
+        watch(lecture)
+    }
+
+    internal suspend fun activityDurations(items: List<Lecture>): Map<String, Long?> = withContext(Dispatchers.IO) {
+        items.associate { it.id to store.durationMs(it.id) }
+    }
+
+    internal suspend fun activityContent(lecture: Lecture): LectureContent? {
+        val client = api ?: return null
+        if (!lecture.submitted || lecture.owner != owner()) return null
+        lectures.firstOrNull { it.id == lecture.id }?.saved?.takeIf { it.isComplete }?.let { return it }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { client.content(lecture.remoteId) }.getOrNull()
+        }
+        val fresh = result.takeIf { api === client && lecture.owner == owner() } ?: return null
+        content = content + (lecture.id to fresh)
+        remember(lecture.id, fresh)
+        return fresh
+    }
+
+    private fun savedContent() = lectures.mapNotNull { lecture -> lecture.saved?.let { lecture.id to it } }.toMap()
+
+    /** A finished note is written to the phone, so it is never fetched from the server again. */
+    private fun remember(id: String, result: LectureContent) {
+        if (!result.isComplete) return
+        val current = lectures.firstOrNull { it.id == id } ?: return
+        val updated = current.copy(saved = result)
+        runCatching { store.save(updated) }.onSuccess { lectures = lectures.map { if (it.id == id) updated else it } }
     }
 
     internal fun visible(lecture: Lecture) = lecture.owner.isBlank() || lecture.owner == owner()
+
+    internal var corrections by mutableStateOf(emptyList<Correction>())
+        private set
+
+    internal fun loadCorrections() = task("Loading dictionary") {
+        val client = api ?: return@task
+        corrections = withContext(Dispatchers.IO) { client.corrections() }
+    }
+
+    internal fun saveCorrection(wrong: String, right: String) = task("Saving correction") {
+        val client = api ?: error("Sign in to save corrections.")
+        val saved = withContext(Dispatchers.IO) { client.addCorrection(wrong.trim(), right.trim()) }
+        corrections = corrections.filterNot { it.id == saved.id || it.wrong.equals(saved.wrong, ignoreCase = true) } + saved
+        dictionaryChanged()
+        showToast(ToastKind.Success)
+    }
+
+    internal fun removeCorrection(correction: Correction) = task("Removing correction") {
+        val client = api ?: error("Sign in to remove corrections.")
+        withContext(Dispatchers.IO) { client.deleteCorrection(correction.id) }
+        corrections = corrections - correction
+        dictionaryChanged()
+        showToast(ToastKind.Success)
+    }
+
+    /** A lecture with no saved copy is fetched once, so its card shows its notes. A finished note is then saved and never fetched again. */
+    private fun fetchMissingNotes(client: RinApi, pending: List<Lecture>) {
+        if (pending.isEmpty()) return
+        jobs.launch {
+            for (lecture in pending) {
+                val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: continue
+                if (api !== client) return@launch
+                content = content + (lecture.id to result)
+                remember(lecture.id, result)
+            }
+        }
+    }
+
+    /** A correction changed how notes read, so every saved note is fetched again and replaced in place. Cards keep their text meanwhile. */
+    private fun dictionaryChanged() {
+        prefs.edit().putBoolean(DICTIONARY_STALE, true).apply()
+        refreshSavedNotes()
+    }
+
+    /** Runs now when signed in, or at the next sign-in. The flag stays set until every saved note has been fetched. */
+    private fun refreshSavedNotes() {
+        val client = api ?: return
+        val owner = owner()
+        val targets = lectures.filter { it.saved != null && it.owner == owner && it.remoteId.isNotBlank() }
+        if (targets.isEmpty()) { prefs.edit().putBoolean(DICTIONARY_STALE, false).apply(); return }
+        jobs.launch {
+            for (lecture in targets) {
+                val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: return@launch
+                if (api !== client) return@launch
+                content = content + (lecture.id to result)
+                remember(lecture.id, result)
+            }
+            prefs.edit().putBoolean(DICTIONARY_STALE, false).apply()
+        }
+    }
 
     private fun owner(): String = account?.let { "${api?.identity}|${it.id}" }.orEmpty()
 
@@ -415,6 +611,7 @@ class MainActivity : ComponentActivity() {
                 message = "Could not complete this action. Check the server settings and try again."
             } finally {
                 lectures = store.list()
+                uploadingLectureId = null
                 busy = ""
             }
         }

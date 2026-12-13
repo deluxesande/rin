@@ -1,11 +1,13 @@
 package com.rin.notetaker
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.AtomicFile
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 import java.util.UUID
 
 internal data class Lecture(
@@ -15,7 +17,8 @@ internal data class Lecture(
     val owner: String = "",
     val remoteId: String = "",
     val submitted: Boolean = false,
-    val folder: String = "",  // local folder id; blank means it files under its course, if any
+    val folder: String = "",  // display folder or course; blank means it files under unit
+    val saved: LectureContent? = null,  // a finished note, kept on the phone once complete
 )
 
 internal class LectureStore(context: Context) {
@@ -23,11 +26,27 @@ internal class LectureStore(context: Context) {
 
     fun audio(id: String) = File(root, "$id.m4a")
 
+    fun durationMs(id: String): Long? = runCatching {
+        val metadata = MediaMetadataRetriever()
+        try {
+            metadata.setDataSource(audio(id).absolutePath)
+            metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it >= 0 }
+        } finally {
+            metadata.release()
+        }
+    }.getOrNull()
+
     // Deleting is recoverable until purge: files are renamed aside, not removed.
     fun trash(id: String) = listOf("m4a", "json").forEach { File(root, "$id.$it").renameTo(File(root, "$id.$it.trashed")) }
     fun restore(id: String) = listOf("m4a", "json").forEach { File(root, "$id.$it.trashed").renameTo(File(root, "$id.$it")) }
     fun purge(id: String) = listOf("m4a", "json").forEach { File(root, "$id.$it.trashed").delete() }
     fun purgeAllTrashed() = root.listFiles().orEmpty().filter { it.name.endsWith(".trashed") }.forEach { it.delete() }
+
+    fun deletePermanently(id: String) {
+        Files.deleteIfExists(audio(id).toPath())
+        listOf(".json", ".json.bak", ".json.new").forEach { Files.deleteIfExists(File(root, id + it).toPath()) }
+    }
+
     fun newLecture() = Lecture(UUID.randomUUID().toString(), System.currentTimeMillis())
 
     fun save(lecture: Lecture) {
@@ -36,6 +55,9 @@ internal class LectureStore(context: Context) {
         try {
             val data = JSONObject().put("created", lecture.createdAt).put("unit", lecture.unit)
                 .put("owner", lecture.owner).put("remote", lecture.remoteId).put("submitted", lecture.submitted).put("folder", lecture.folder)
+            lecture.saved?.takeIf { it.isComplete }?.let { note ->
+                data.put("saved", JSONObject().put("title", note.title).put("notes", note.notes).put("transcript", note.transcript))
+            }
             stream.write(data.toString().toByteArray(Charsets.UTF_8))
             file.finishWrite(stream)
         } catch (error: Exception) {
@@ -49,8 +71,11 @@ internal class LectureStore(context: Context) {
         val data = runCatching { JSONObject(AtomicFile(File(root, "$id.json")).readFully().decodeToString()) }.getOrNull()
         // Without a valid ownership record, keep the audio but never offer it for upload.
         if (data == null || !data.has("owner")) return@mapNotNull null
+        val saved = data.optJSONObject("saved")?.let { note ->
+            LectureContent("done", note.optString("title"), note.optString("notes"), note.optString("transcript"), transcriptComplete = true)
+        }
         Lecture(id, data.optLong("created", file.lastModified()), data.optString("unit"),
-            data.getString("owner"), data.optString("remote"), data.optBoolean("submitted"), data.optString("folder"))
+            data.getString("owner"), data.optString("remote"), data.optBoolean("submitted"), data.optString("folder"), saved)
     }.sortedByDescending { it.createdAt }
 }
 

@@ -37,6 +37,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 
 private val settle = CubicBezierEasing(.23f, 1f, .32f, 1f)
@@ -303,15 +306,42 @@ internal val LocalRinHaptics = androidx.compose.runtime.compositionLocalOf { tru
 @Composable
 internal fun rinDark(): Boolean = LocalRinDark.current
 
-/** The profile button: the student's initial when signed in, a person otherwise. */
 @Composable
-internal fun RinAvatar(name: String?, onClick: () -> Unit) {
+internal fun RinProfileMenu(name: String?, onProfile: () -> Unit, onActivity: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.size(44.dp).clip(CircleShape).background(colors.surfaceContainer)
-        .clickable(role = Role.Button, onClickLabel = "Account", onClick = onClick), contentAlignment = Alignment.Center) {
-        val initial = name?.trim()?.firstOrNull()?.uppercaseChar()
-        if (initial != null) Text(initial.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        else Glyph("account", "Account", size = 22.dp)
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(colors.surfaceContainer)
+            .clickable(role = Role.Button) { expanded = true }
+            .semantics { contentDescription = "Profile menu" }, contentAlignment = Alignment.Center) {
+            val initial = name?.trim()?.firstOrNull()?.uppercaseChar()
+            if (initial != null) Text(initial.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            else Glyph("account", size = 22.dp)
+        }
+        DropdownMenu(expanded, { expanded = false }, Modifier.widthIn(min = 164.dp), offset = DpOffset(0.dp, 6.dp),
+            shape = RoundedCornerShape(16.dp), containerColor = colors.surfaceContainer, tonalElevation = 0.dp) {
+            val dark = rinDark()
+            DropdownMenuItem(
+                text = { Text("Profile") },
+                leadingIcon = { ProfileMenuIcon("account", colors.surfaceContainerHigh, colors.onSurface) },
+                onClick = { expanded = false; onProfile() },
+            )
+            DropdownMenuItem(
+                text = { Text("Activity") },
+                leadingIcon = {
+                    ProfileMenuIcon("activity", if (dark) Color(0xFF435641) else Color(0xFFD3DFC5),
+                        if (dark) Color(0xFFE1F1D5) else Color(0xFF385634))
+                },
+                onClick = { expanded = false; onActivity() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileMenuIcon(icon: String, background: Color, ink: Color) {
+    Box(Modifier.size(32.dp).background(background, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+        Glyph(icon, tint = ink, size = 19.dp)
     }
 }
 
@@ -339,25 +369,33 @@ internal fun RinSettingRow(label: String, detail: String? = null, onClick: (() -
     }
 }
 
-/**
- * A small wordless mark for a note that is on its way: a warm sphere that breathes, with one ripple. When the notes
- * are ready this goes away and the text takes its place.
- */
+private class ProcessingPalette(val highlight: Color, val light: Color, val body: Color, val edge: Color)
+
+private val uploadLight = ProcessingPalette(Color(0xFFFFF1CF), Color(0xFFFFD68C), Color(0xFFF2B35A), Color(0xFFC77B1E))
+private val uploadDark = ProcessingPalette(Color(0xFFFFE4AB), Color(0xFFFFCA78), Color(0xFFE8A852), Color(0xFF9A5C25))
+private val processingLight = ProcessingPalette(Color(0xFFF1F1F1), Color(0xFFD7D7D7), Color(0xFFAEAEAE), Color(0xFF818181))
+private val processingDark = ProcessingPalette(Color(0xFFD4D4D4), Color(0xFFB0B0B0), Color(0xFF878787), Color(0xFF595959))
+
 @Composable
-internal fun RinProcessingMark(modifier: Modifier = Modifier) {
+internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier) {
     val dark = rinDark()
-    val infinite = rememberInfiniteTransition(label = "Processing")
+    val palette = if (uploading) {
+        if (dark) uploadDark else uploadLight
+    } else {
+        if (dark) processingDark else processingLight
+    }
+    val infinite = rememberInfiniteTransition(label = "Note progress")
     val breath by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(1500, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
     val ripple by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "Ripple")
-    val glow = if (dark) Color(0xFFF9F6EF) else Color(0xFFF2B35A)
-    Canvas(modifier.size(112.dp).semantics { contentDescription = "Processing" }) {
+    val glow = palette.body
+    Canvas(modifier.size(112.dp).semantics { contentDescription = if (uploading) "Uploading" else "Processing" }) {
         val c = center
         val r = (22f + 4f * breath).dp.toPx()
         drawCircle(Brush.radialGradient(0f to glow.copy(alpha = .38f), 1f to Color.Transparent, center = c, radius = r * 2.4f), r * 2.4f, c)
         drawCircle(glow.copy(alpha = (1f - ripple) * (1f - ripple) * .5f), r * (1.1f + .9f * ripple), c, style = Stroke(2.dp.toPx() * (1f - ripple) + 1f))
         val lit = Offset(c.x - .3f * r, c.y - .34f * r)
-        drawCircle(Brush.radialGradient(0f to if (dark) Color.White else Color(0xFFFFF1CF), .35f to if (dark) Color(0xFFF9F6EF) else Color(0xFFFFD68C),
-            .7f to if (dark) Color(0xFFD9D1C2) else glow, 1f to if (dark) Color(0xFF9A9284) else Color(0xFFC77B1E), center = lit, radius = 1.5f * r), r, c)
+        drawCircle(Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
+            1f to palette.edge, center = lit, radius = 1.5f * r), r, c)
     }
 }
 

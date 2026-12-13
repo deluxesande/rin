@@ -155,19 +155,38 @@ internal fun RinFolderSheet(heading: String, confirm: String, initialName: Strin
     }
 }
 
-/** Pick a folder to file a note into. */
+/** Teaches Rin a spelling: what it heard, and what it should be. Applies to every note the student has. */
 @Composable
-internal fun RinMoveSheet(folders: List<Course>, onPick: (Course) -> Unit, onDismiss: () -> Unit, heading: String = "Move to folder", confirm: String = "Move", skip: String? = null) {
-    var picked by remember { mutableStateOf<String?>(null) }
+internal fun RinCorrectionSheet(initialWrong: String, onSubmit: (String, String) -> Unit, onDismiss: () -> Unit) {
+    var wrong by remember { mutableStateOf(initialWrong) }
+    var right by remember { mutableStateOf("") }
+    val valid = wrong.isNotBlank() && right.isNotBlank() && wrong.trim().lowercase() != right.trim().lowercase()
     RinSheet(onDismiss) { closeThen ->
-        Text(heading, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(14.dp))
-        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            folders.forEach { folder -> RinChoiceRow(folder.name, picked == folder.id, true) { picked = folder.id } }
-        }
-        Spacer(Modifier.height(18.dp))
-        RinButton(confirm, { closeThen { folders.firstOrNull { it.id == picked }?.let(onPick) ?: onDismiss() } }, Modifier.fillMaxWidth(), enabled = picked != null)
-        if (skip != null) RinButton(skip, { closeThen(onDismiss) }, Modifier.fillMaxWidth(), kind = RinButtonKind.Text)
+        Text("Correct a word", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text("Rin uses this spelling in all your notes, past and new.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(16.dp))
+        RinField("Heard as", wrong, { wrong = it.take(100) }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        RinField("Should be", right, { right = it.take(100) }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(22.dp))
+        RinButton("Save correction", { closeThen { onSubmit(wrong, right) } }, Modifier.fillMaxWidth(), enabled = valid)
+    }
+}
+
+/** Shown after a very short recording. Swiping it away keeps the recording; discarding deletes it from the phone. */
+@Composable
+internal fun RinShortRecordingSheet(onKeep: () -> Unit, onDiscard: () -> Unit) {
+    RinSheet(onKeep) { closeThen ->
+        Text("Discard this recording?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text("It lasted under three seconds. Discarding deletes it from this phone.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(22.dp))
+        RinButton("Save recording", { closeThen(onKeep) }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        RinButton("Discard", { closeThen(onDiscard) }, Modifier.fillMaxWidth(), kind = RinButtonKind.Soft)
     }
 }
 

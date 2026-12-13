@@ -12,23 +12,12 @@ cd android-client
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Preview a populated folder
-
-After installing the debug APK on the emulator, run:
-
-```sh
-"$HOME/Android/Sdk/platform-tools/adb" shell am start -S \
-  -n com.rin.notetaker/.MainActivity --ez rin.preview_folder true
-```
-
-**Biology Lab · Demo** contains a sample lecture with notes and a transcript. Use **Grid / List** below search to see both folder layouts. No sign-in or server is needed. You can still record from the library; sample data is read-only and isn't saved or uploaded. To try the audio-reactive glow on the emulator, enable host microphone input with `adb emu avd hostmicon` (`adb emu avd hostmicoff` disables it again). Open Rin from the launcher after closing the preview to go back to the regular library.
-
 ## Record and send
 
 1. Tap or hold the centered **mic** icon and grant microphone access. A neutral light field rises from the bottom while recording. Tap the same mic again (or press Android Back) to stop and save. This works offline; the file is saved as mono AAC in an `.m4a` container in app-private storage.
 2. In **Account**, enter the Rin API origin and Better Auth origin and sign in with an existing student account. Use HTTPS for both origins and for the object store. Make sure at least one course is available on the server.
 3. Open the recording, choose a course, and tap **Send to Rin**. Recordings made inside a course while signed in are submitted when you tap the mic again to stop. If a request fails, reopen the recording and tap **Send to Rin** to retry.
-4. Tap **Check for notes** after the worker has processed the audio. The app displays returned notes and transcript as plain text.
+4. The note appears automatically when processing finishes. **Notes** renders Markdown; **Transcript** stays plain text. Use `<u>…</u>` for inline underline.
 
 The app creates a transcript, registers sequence `0`, posts the file directly to the signed storage URL, confirms the job, and declares `expected_segments: 1`. A retry reuses the recorded transcript ID and segment sequence once they have been saved. If the very first create request commits on the server but its response never reaches the phone, the current server API cannot deduplicate a retry of that create request. Local audio is retained after submission. Server/auth tokens are kept in memory; sign in again after restarting the app to see account-bound recordings.
 
@@ -41,8 +30,16 @@ Run `python3 tools/smoke_server.py` from `android-client/` and install the debug
 1. Before signing in, record a few seconds, tap the mic again to stop and save, then force-stop and relaunch Rin. The lecture should still be in **Recent lectures** with **Saved on device**.
 2. In **Account**, use `http://10.0.2.2:18080` for both origins and sign in as `demo@example.test` with password `fixture-only`. Do not use real credentials with this fixture.
 3. Open the recording, select **Biology**, and tap **Send to Rin**. Expect **Processing** and successful requests for transcript creation, segment registration, storage upload, job confirmation, and finish in the fixture log. `ffprobe /tmp/rin-android-smoke.m4a` can verify the uploaded audio format.
-4. Tap **Check for notes** and verify the *Cellular energy* notes and **Transcript** tab. Go back to the library, search `Biology`, and verify both the matching course and its lecture appear. Clear the query to show both courses again.
+4. Open *Cellular energy* and check that the Notes tab renders the heading, bold, italics, underline, list, link, table, and code block. The Transcript tab should show plain text. Go back to the library, search `Biology`, and verify both the matching course and its lecture appear. Clear the query to show both courses again.
 5. Check the folder preview, recorder, and reader in light and dark mode with enlarged text. See [DESIGN.md](../DESIGN.md) for the Android UI rules.
+
+## Deleting a folder
+
+Confirming **Delete folder** permanently removes the folder and its notes and audio. Nothing is moved to Inbox. For uploaded notes, Android waits for the server to accept deletion before removing local files. If the request fails or a note is processing, retry later; the files stay on this phone. Shared courses cannot be deleted in the app.
+
+## Activity
+
+Tap the avatar and choose **Activity**. Use the graph’s range control to switch between the last 12 weeks and a calendar year. All 12 months fit without sideways scrolling, and you can tap a day to find its lectures. The monthly totals and course breakdown stay focused on the current month. Activity covers recordings saved on this phone. Word counts come from completed transcripts, not generated notes; sign in to include your account's recordings and retrieve transcript totals.
 
 ## Current limits
 

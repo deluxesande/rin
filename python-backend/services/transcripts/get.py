@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from services.db.engine import connection
 from services.db.ids import valid_uuid
@@ -69,10 +69,17 @@ def has_transcript(transcript_id: str, student_id: str | None = None) -> bool:
 
 
 def get_transcripts(student_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
-    # 1. Page only the caller's lectures, newest first.
+    # Page only the caller's lectures and return a small preview, not the full document.
+    audio_failed = select(Job.id).where(
+        Job.transcript_id == Transcript.id, Job.kind == "audio", Job.status == "failed",
+    ).exists()
+    notes_status = select(Job.status).where(Job.transcript_id == Transcript.id, Job.kind == "text").scalar_subquery()
+    status = case((audio_failed, "failed"), else_=func.coalesce(notes_status, "none")).label("status")
+    preview = func.left(func.coalesce(func.nullif(Transcript.summary, ""), Transcript.notes), 500).label("preview")
     with connection() as db:
         rows = db.execute(
-            select(Transcript.id, Transcript.unit_id, Transcript.title, Transcript.created_at, Transcript.finished_at)
+            select(Transcript.id, Transcript.unit_id, Transcript.title, Transcript.created_at, Transcript.finished_at,
+                   status, preview)
             .where(Transcript.student_id == student_id)
             .order_by(Transcript.created_at.desc(), Transcript.id.desc())
             .limit(limit).offset(offset)

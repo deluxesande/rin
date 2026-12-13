@@ -30,4 +30,8 @@ dependencies {
     implementation("androidx.compose.material:material-ripple-android:1.12.0")
     implementation("androidx.startup:startup-runtime:1.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.commonmark:commonmark:0.24.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0")
+    testImplementation("junit:junit:4.13.2")
 }
