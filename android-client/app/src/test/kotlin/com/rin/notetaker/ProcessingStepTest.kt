@@ -26,7 +26,7 @@ class ProcessingStepTest {
         assertEquals("Step 3 of 3", stepPosition(2))
     }
 
-    @Test fun `arc stays short of full until the server accepts`() {
+    @Test fun `orb level stays short of full until the server accepts`() {
         assertEquals(.96f, displayedUploadFraction(1f), 0f)
         assertEquals(.4f, displayedUploadFraction(.4f), 0f)
         assertEquals(0f, displayedUploadFraction(-1f), 0f)

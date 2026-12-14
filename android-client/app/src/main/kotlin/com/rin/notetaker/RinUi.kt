@@ -414,6 +414,7 @@ internal fun RinProcessingMark(level: Float, stage: Int = 0, modifier: Modifier 
         }
     }
     val breath = if (reduced) 0f else breathing.value
+    val orb = remember { androidx.compose.ui.graphics.Path() } // reused every frame instead of rebuilt
     val fill by animateFloatAsState(level.coerceIn(0f, 1f), tween(if (reduced) 0 else 280, easing = settle), label = "Orb level")
     Canvas(modifier.size(96.dp)) {
         val gathered = if (reduced) 1f else arrival.value
@@ -430,7 +431,8 @@ internal fun RinProcessingMark(level: Float, stage: Int = 0, modifier: Modifier 
         drawCircle(sphere(grey), r, c)
         if (fill > 0f) {
             val surface = c.y + r - 2f * r * fill
-            val orb = androidx.compose.ui.graphics.Path().apply { addOval(androidx.compose.ui.geometry.Rect(c, r)) }
+            orb.rewind()
+            orb.addOval(androidx.compose.ui.geometry.Rect(c, r))
             // Clipped to the sphere, so the orb stays the only shape: same shading, warm colour, below the level line.
             clipPath(orb) {
                 clipRect(top = surface) { drawCircle(sphere(warm), r, c) }
@@ -490,7 +492,7 @@ private fun RinProcessSteps(current: Int) {
             val done = index < current
             val dot by animateColorAsState(if (lit) colors.primary else if (done) colors.onSurfaceVariant else Color.Transparent, fade, label = "Step dot")
             val ink by animateColorAsState(if (lit) colors.onSurface else if (done) colors.onSurfaceVariant else colors.onSurfaceVariant, fade, label = "Step text")
-            val ring by animateColorAsState(if (done || lit) Color.Transparent else colors.outlineVariant, fade, label = "Step ring")
+            val ring by animateColorAsState(if (done || lit) Color.Transparent else colors.onSurfaceVariant, fade, label = "Step ring")
             val scale by animateFloatAsState(if (lit) 1.25f else 1f, tween(if (reduced) 0 else 240, easing = settle), label = "Step scale")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Canvas(Modifier.size(8.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
