@@ -9,7 +9,7 @@ from services.db.engine import close_db, connection, open_db
 from services.db.models import Job
 from services.jobs.add import add_segment
 from services.jobs.get import get_job
-from services.jobs.update import MAX_ATTEMPTS, claim_job, fail_job, finish_audio_job, mark_uploaded, requeue_stale
+from services.jobs.update import MAX_ATTEMPTS, claim_job, fail_job, finish_audio_job, mark_uploaded, requeue_stale, retry_job
 from services.storage import s3
 from services.transcripts.add import add_transcript
 from services.units.add import add_unit
@@ -52,6 +52,17 @@ with test_db(), test_bucket():
         status = get_job(stuck["id"])
         assert status is not None and status["status"] == expected
     assert claim_job() is None  # a failed job is not retried
+
+    # 1b. A job that dies mid-run (Gemini 5xx) is requeued, and only fails once attempts run out
+    flaky = new_job()
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        claimed = claim_job()
+        assert claimed is not None and claimed["id"] == flaky["id"]
+        retry_job(flaky["id"])
+        expected = "queued" if attempt < MAX_ATTEMPTS else "failed"
+        status = get_job(flaky["id"])
+        assert status is not None and status["status"] == expected
+    assert claim_job() is None
 
     # 2. Old failed jobs and abandoned uploads are removed with their files; finished, fresh and queued ones stay
     backdate(stuck["id"], "created_at", timedelta(days=8))
