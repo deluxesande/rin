@@ -45,4 +45,8 @@ assert stated_totals("Net pay\nTotal 1,050 2,713 1,650 8,925\nTotal, 8.5")[0] is
 assert (
     check_marks("Question ONE carries 30 marks, all other questions carry 20 marks", [("1", 30)]) == Marks.UNAVAILABLE
 )
+# 9. The model may echo the printed label as the number; "QUESTION ONE a" still belongs to task 1.
+assert check_marks(BRACKETS, [("QUESTION ONE a", 10), ("QUESTION ONE b", 20), ("Question TWO a", 20)]) == Marks.PASSED
+assert check_marks(BRACKETS, [("QUESTION ONE a", 10), ("QUESTION ONE b", 10), ("Question TWO a", 20)]) == Marks.FAILED
+assert check_marks(BRACKETS, [("1(i)", 10), ("1(ii)", 20), ("Task 2(a)", 20)]) == Marks.PASSED
 print("ok: marks check passes, fires on both directions, reports unavailable")

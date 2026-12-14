@@ -32,7 +32,7 @@ def failed_marks(limit: int = 20) -> list[dict]:
             .order_by(Paper.created_at.desc())
             .limit(limit)
         ).all()
-    return [{"id": id, "title": title, "year": year, "taken": taken} for id, title, year, taken in rows]
+    return [{"id": paper_id, "title": title, "year": year, "taken": taken} for paper_id, title, year, taken in rows]
 
 
 if __name__ == "__main__":

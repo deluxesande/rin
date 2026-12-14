@@ -9,13 +9,15 @@ import re
 from enum import StrEnum
 
 WORDS = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine ten".split())}
-# Printed forms seen on real papers: "TASK TWO: ANALYSIS (5 Marks)", "QUESTION ONE [30 MARKS]", "QUESTION ONE (30MARKS)".
+# Printed forms seen on real papers: "TASK TWO: ANALYSIS (5 Marks)", "QUESTION ONE [30 MARKS]",
+# "QUESTION ONE (30MARKS)".
 TASK = re.compile(
     r"^\s*(?:task|question|section)\s+(\d+|[a-z]+)\b[^\n]*?[(\[]\s*(\d+)\s*marks?\s*[)\]]\s*$", re.I | re.M
 )
 # The number must not continue as a table figure ("Total 1,050").
 TOTAL = re.compile(r"\btotal(?:\s+marks?)?\s*[:=(]?\s*(\d+)(?![\d,]|\.\d)", re.I)
-LEADING = re.compile(r"\d+")
+# The model may echo the printed label ("QUESTION ONE a") instead of "1a", so words map to digits too.
+LEADING = re.compile(r"(?:(?:task|question|section|q)\s*\.?\s*)?(\d+|[a-z]+)\b", re.I)
 
 
 class Marks(StrEnum):
@@ -30,8 +32,21 @@ def stated_totals(text: str) -> tuple[int | None, dict[str, int]]:
     return (max(totals) if totals else None), tasks
 
 
+def task_key(number: str) -> str | None:
+    # "2b" -> "2", "QUESTION ONE a" -> "1", "Task 3(ii)" -> "3"; None when no task can be read.
+    text = number.strip()
+    lead = re.match(r"\d+", text)
+    if lead:
+        return lead.group()
+    named = LEADING.match(text)
+    if not named:
+        return None
+    word = named.group(1).lower()
+    return word if word.isdigit() else WORDS.get(word)
+
+
 def check_marks(text: str, questions: list[tuple[str, int]]) -> Marks:
-    # questions: (printed number such as "2b", marks). Tasks group by the leading digits of the number.
+    # questions: (printed number such as "2b", marks). Tasks group by their number or number word.
     total, tasks = stated_totals(text)
     if total is None and not tasks:
         return Marks.UNAVAILABLE
@@ -39,9 +54,9 @@ def check_marks(text: str, questions: list[tuple[str, int]]) -> Marks:
         return Marks.FAILED
     sums: dict[str, int] = {}
     for number, marks in questions:
-        lead = LEADING.match(number.strip())
-        if lead:
-            sums[lead.group()] = sums.get(lead.group(), 0) + marks
+        task = task_key(number)
+        if task:
+            sums[task] = sums.get(task, 0) + marks
     if any(sums.get(task, 0) != stated for task, stated in tasks.items()):
         return Marks.FAILED
     return Marks.PASSED
