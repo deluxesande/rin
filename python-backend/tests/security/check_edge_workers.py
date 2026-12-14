@@ -10,6 +10,7 @@ import settings
 from services.ai import gemini
 from services.db.engine import connection
 from services.db.models import CourseUnit, Job, Question, Topic
+from services.jobs.update import MAX_ATTEMPTS
 from services.storage.s3 import client as storage
 from services.units.get import resolve_unit
 from tests.security.edge_support import EdgeCase, VECTOR
@@ -38,6 +39,9 @@ class Workers(EdgeCase):
         # Expected failure tracebacks are kept out of reports and terminal output.
         with redirect_stderr(StringIO()):
             self.assertTrue(paper.process_next(), "Worker must claim and contain the test job")
+            for _ in range(MAX_ATTEMPTS - 1):  # a retried job is claimed again until it fails for good
+                if not paper.process_next():
+                    break
 
     def assert_failed(self, job):
         with connection() as db:
