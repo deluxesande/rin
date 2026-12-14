@@ -233,12 +233,7 @@ private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
     val body = result?.notes?.takeIf(String::isNotBlank)
     val transcript = result?.takeIf { it.transcriptComplete }?.transcript?.takeIf(String::isNotBlank)
     var showNotes by rememberSaveable(id) { mutableStateOf(false) }
-    val reveal = remember(id) { Animatable(0f) }
-    LaunchedEffect(reveal, transcript != null, showNotes) {
-        if (transcript == null || showNotes || reveal.value == 1f) return@LaunchedEffect
-        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) reveal.snapTo(1f)
-        else reveal.animateTo(1f, tween(280, easing = CubicBezierEasing(.23f, 1f, .32f, 1f)))
-    }
+    var transcriptPlayed by remember(id) { mutableStateOf(false) }
     val startedDate = remember(app.recordingSince) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date()) }
     val folder = lecture?.let { lectureFolderName(app, it) } ?: app.currentCourse?.name ?: "No folder"
     val colors = MaterialTheme.colorScheme
@@ -258,13 +253,7 @@ private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
         if (body != null && (showNotes || transcript == null)) {
             SelectionContainer(Modifier.padding(bottom = 32.dp)) { NoteMarkdown(body) }
         } else if (transcript != null) {
-            SelectionContainer(Modifier.fillMaxWidth().padding(bottom = 32.dp).graphicsLayer {
-                val progress = reveal.value
-                translationY = 8.dp.toPx() * (1f - progress)
-                alpha = .72f + .28f * progress
-            }) {
-                Text(transcript, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
-            }
+            RevealedTranscript(transcript, id, transcriptPlayed, { transcriptPlayed = true }, Modifier.padding(bottom = 32.dp))
         } else if (work == null) {
             val placeholder = when {
                 note == NewNoteSession.Recording -> "Recording audio…"
@@ -760,11 +749,6 @@ private fun lectureFolderName(app: MainActivity, lecture: Lecture): String = whe
     else -> app.libraryCourses.firstOrNull { it.id == folder }?.name ?: folder
 }
 
-private enum class LectureWork(val label: String) {
-    Uploading("Uploading recording"), Processing("Processing recording"), UploadFailed("Upload failed"),
-    NotesFailed("Notes generation failed"), TranscriptFailed("Transcription failed"),
-}
-
 private fun lectureWork(app: MainActivity, lecture: Lecture, result: LectureContent?): LectureWork? = when {
     app.uploadingLectureId == lecture.id -> LectureWork.Uploading
     lecture.audioFailed -> LectureWork.TranscriptFailed
@@ -810,12 +794,8 @@ private fun LectureStatus(app: MainActivity, lecture: Lecture, work: LectureWork
         LectureWork.NotesFailed -> if (app.visible(lecture) && app.account != null) ({ app.retryNotes(lecture); Unit }) else null
         else -> null
     }
-    Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
-        when (work) {
-            LectureWork.Uploading, LectureWork.Processing -> RinProcessingMark(uploading = work == LectureWork.Uploading)
-            else -> RinProcessingFailure(work.label, retry, enabled = app.busy.isBlank())
-        }
-    }
+    val result = app.content[lecture.id] ?: lecture.saved
+    RinLectureStatus(work, result?.transcriptComplete == true && result.transcript.isNotBlank(), retry, enabled = app.busy.isBlank())
 }
 
 @Composable

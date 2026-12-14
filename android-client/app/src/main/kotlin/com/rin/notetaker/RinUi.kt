@@ -392,74 +392,80 @@ internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier
     } else {
         if (dark) processingDark else processingLight
     }
-    val infinite = rememberInfiniteTransition(label = "Note progress")
-    val breath by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(1500, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
-    val ripple by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "Ripple")
-    val glow = palette.body
-    Canvas(modifier.size(112.dp).semantics {
-        liveRegion = LiveRegionMode.Polite
-        contentDescription = if (uploading) "Uploading recording" else "Processing recording"
-    }) {
+    val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val arrival = remember(uploading) { Animatable(0f) }
+    LaunchedEffect(arrival) {
+        if (motionScale?.scaleFactor == 0f) arrival.snapTo(1f)
+        else arrival.animateTo(1f, tween(480, easing = settle))
+    }
+    Canvas(modifier.size(96.dp)) {
+        val gathered = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
         val c = center
-        val r = (22f + 4f * breath).dp.toPx()
-        drawCircle(Brush.radialGradient(0f to glow.copy(alpha = .38f), 1f to Color.Transparent, center = c, radius = r * 2.4f), r * 2.4f, c)
-        drawCircle(glow.copy(alpha = (1f - ripple) * (1f - ripple) * .5f), r * (1.1f + .9f * ripple), c, style = Stroke(2.dp.toPx() * (1f - ripple) + 1f))
-        val lit = Offset(c.x - .3f * r, c.y - .34f * r)
+        val r = (20f + 3f * gathered).dp.toPx()
+        val glowRadius = (46f - 8f * gathered).dp.toPx()
+        drawCircle(Brush.radialGradient(0f to palette.body.copy(alpha = .18f), 1f to Color.Transparent,
+            center = c, radius = glowRadius), glowRadius, c)
+        val lit = Offset(c.x - (.55f - .25f * gathered) * r, c.y - .34f * r)
         drawCircle(Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
             1f to palette.edge, center = lit, radius = 1.5f * r), r, c)
     }
 }
 
-// Leave a sliver of daylight between the tapered strokes, even at rest.
-private val retrySweep = PathParser().parsePathString(
-    "M3.5 40 C4.8 24 31 12 32 0 C38 3 39 15 28 20.5 C19 25 7 26 3.5 40Z"
-).toPath()
-private val retryFlick = PathParser().parsePathString(
-    "M9 20 C8 10 12 5.5 22 6.5 C17 10.5 12 14.5 9 20Z"
-).toPath()
-private val retryLight = ProcessingPalette(Color(0xFFC37660), Color(0xFFB95F47), Color(0xFFA94D37), Color(0xFF893F30))
-private val retryDark = ProcessingPalette(Color(0xFFF1C9BC), Color(0xFFE6A38D), Color(0xFFD6866B), Color(0xFFB56750))
+// A calm warm disc shaded like the orb. The glyph is a standard Reicon, so the state reads at a glance.
+private class FailureDisc(val palette: ProcessingPalette, val glyph: Color)
+private val failureLight = FailureDisc(ProcessingPalette(Color(0xFFFFF0E9), Color(0xFFFBD9CB), Color(0xFFF1B9A4), Color(0xFFD98F75)), Color(0xFF6E2F20))
+private val failureDark = FailureDisc(ProcessingPalette(Color(0xFF8A5042), Color(0xFF6D392D), Color(0xFF572C23), Color(0xFF3D1F19)), Color(0xFFFFDCCF))
 
 @Composable
-internal fun RinProcessingFailure(label: String, retry: (() -> Unit)?, enabled: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    if (retry == null) {
-        Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Glyph("warning", tint = colors.error, size = 20.dp)
-            Text(label, color = colors.error, style = MaterialTheme.typography.bodyMedium)
-        }
-        return
-    }
+private fun RinFailureMark(work: LectureWork) {
     val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val arrival = remember(label) { Animatable(0f) }
+    val arrival = remember(work) { Animatable(0f) }
     LaunchedEffect(arrival) {
         if (motionScale?.scaleFactor == 0f) arrival.snapTo(1f)
-        else arrival.animateTo(1f, tween(220, easing = CubicBezierEasing(.23f, 1f, .32f, 1f)))
+        else arrival.animateTo(1f, tween(240, easing = settle))
     }
-    Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
-        .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Try again", onClick = retry)
-        .semantics {
-            liveRegion = LiveRegionMode.Polite
-            contentDescription = "Try again"
-            stateDescription = label
-        }, contentAlignment = Alignment.Center) {
-        val ink = if (rinDark()) retryDark else retryLight
-        val muted = colors.onSurfaceVariant.copy(alpha = .55f)
-        Canvas(Modifier.size(40.dp)) {
-            scale(size.width / 40f, pivot = Offset.Zero) {
-                val gap = if (motionScale?.scaleFactor == 0f) 0f else 1f - arrival.value
-                translate(-4f * gap, -3f * gap) {
-                    drawPath(retryFlick, if (enabled) ink.highlight else muted)
-                }
-                translate(2f * gap, 2f * gap) {
-                    if (enabled) {
-                        val shade = Brush.radialGradient(0f to ink.light, .5f to ink.body, 1f to ink.edge,
-                            center = Offset(27f + 6f * gap, 12f), radius = 30f)
-                        drawPath(retrySweep, shade)
-                    } else drawPath(retrySweep, muted)
-                }
-            }
+    val disc = if (rinDark()) failureDark else failureLight
+    val icon = when (work) {
+        LectureWork.UploadFailed -> "cloudError"
+        LectureWork.NotesFailed -> "documentError"
+        else -> "warning"
+    }
+    Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(96.dp)) {
+            val p = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
+            val r = (26f + 2f * p).dp.toPx()
+            val halo = (46f - 6f * p).dp.toPx()
+            drawCircle(Brush.radialGradient(0f to disc.palette.body.copy(alpha = .30f * p), 1f to Color.Transparent,
+                center = center, radius = halo), halo, center)
+            val lit = Offset(center.x - .3f * r, center.y - .34f * r)
+            drawCircle(Brush.radialGradient(0f to disc.palette.highlight, .35f to disc.palette.light, .7f to disc.palette.body,
+                1f to disc.palette.edge, center = lit, radius = 1.5f * r), r * (.94f + .06f * p), center)
+        }
+        Box(Modifier.graphicsLayer {
+            val p = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
+            alpha = p
+            translationY = 4.dp.toPx() * (1f - p)
+        }) { Glyph(icon, tint = disc.glyph, size = 28.dp) }
+    }
+}
+
+@Composable
+internal fun RinLectureStatus(work: LectureWork, transcriptComplete: Boolean, retry: (() -> Unit)?, enabled: Boolean) {
+    val copy = lectureStatusCopy(work, transcriptComplete, retry != null)
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (work == LectureWork.Uploading || work == LectureWork.Processing) {
+            RinProcessingMark(uploading = work == LectureWork.Uploading)
+        } else RinFailureMark(work)
+        Column(Modifier.widthIn(max = 320.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(copy.heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(copy.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        if (retry != null) {
+            Spacer(Modifier.height(8.dp))
+            RinButton("Try again", retry, kind = RinButtonKind.Text, enabled = enabled)
         }
     }
 }
