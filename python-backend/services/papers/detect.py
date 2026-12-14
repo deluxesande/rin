@@ -12,6 +12,10 @@ from pypdf import PdfReader
 import settings
 
 
+class BlankPaper(ValueError):
+    pass
+
+
 class Route(StrEnum):
     TEXT = "text"
     PDF = "pdf"
@@ -22,7 +26,7 @@ class Detection:
     route: Route
     pages: int
     text_pages: int
-    text: str  # the extracted text, only when the route is TEXT
+    text: str  # the layer text whatever the route: the marks check reads totals from it
 
 
 def has_images(pdf: bytes) -> bool:
@@ -63,9 +67,7 @@ def detect(pdf: bytes) -> Detection:
         and chars_per_page >= settings.TEXT_MIN_CHARS
         and len(texts) <= settings.TEXT_MAX_PAGES
     )
-    if not digital:
-        if text_pages == 0 and not has_images(pdf):
-            raise ValueError("Paper has no content")  # blank pages: nothing for any model to read
-        return Detection(Route.PDF, len(texts), text_pages, "")
+    if text_pages == 0 and not has_images(pdf):
+        raise BlankPaper("Paper has no content")  # nothing for any model to read
     text = "\n\n".join(f"[Page {number}]\n{page}" for number, page in enumerate(texts, start=1) if page)
-    return Detection(Route.TEXT, len(texts), text_pages, text)
+    return Detection(Route.TEXT if digital else Route.PDF, len(texts), text_pages, text)

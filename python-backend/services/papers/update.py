@@ -2,7 +2,7 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from services.db.engine import connection
-from services.db.models import Job, Question, Topic
+from services.db.models import Job, Paper, Question, Topic
 
 
 def replace_questions(paper_id: str, unit_id: str, year: int, questions: list[dict]) -> list[str]:
@@ -30,6 +30,12 @@ def store_embeddings(question_ids: list[str], vectors: list[list[float]]) -> Non
     with connection() as db:
         for question_id, vector in zip(question_ids, vectors):
             db.execute(update(Question).where(Question.id == question_id).values(embedding=vector))
+
+
+def record_route(paper_id: str, detected: str | None, route: str, marks: str) -> None:
+    # Visible per paper: a paper whose marks never reconciled is worse than a missing question.
+    with connection() as db:
+        db.execute(update(Paper).where(Paper.id == paper_id).values(detected_route=detected, extraction_route=route, marks_check=marks))
 
 
 def finish_paper_job(job_id: str) -> None:

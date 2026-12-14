@@ -70,6 +70,10 @@ class Paper(Base):
     student_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("students.id", ondelete="CASCADE"))
     year: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(Text, server_default="")
+    # How the last extraction ran. Null until a job finishes (and for papers extracted before routing existed).
+    detected_route: Mapped[str | None] = mapped_column(Text)  # what the PDF contains: text layer or scan
+    extraction_route: Mapped[str | None] = mapped_column(Text)  # what Gemini was sent: text, pdf or ocr
+    marks_check: Mapped[str | None] = mapped_column(Text)  # passed, failed or unavailable
     created_at: Mapped[datetime] = created_at()
 
 

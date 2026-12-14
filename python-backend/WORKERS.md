@@ -28,9 +28,20 @@ After changing `.env`, recreate the Compose workers so the new environment is ap
 docker compose --env-file .env up -d --force-recreate workers
 ```
 
-## Local OCR for past papers
+## How the paper worker reads a PDF
 
-The paper worker can use LiteParse to run LlamaIndex's OCRia-nano 1.5 on CPU. It sends the extracted Markdown to Gemini for question and topic extraction. If OCR times out after 60 seconds, fails, or returns empty or oversized text, the worker sends the original PDF instead. Scanned formulas and figures may lose detail in the text path, so compare extraction on representative papers before enabling it for a deployment. [Model card](https://huggingface.co/llamaindex/OCRia-nano)
+The worker picks the input per upload (plan: [paper extraction routing](../docs/paper-extraction-routing.md)). `services/papers/detect.py` reads the PDF text layer with pypdf: a paper with text on at least `TEXT_PAGE_SHARE` (0.8) of its pages, at least `TEXT_MIN_CHARS` (200) characters per page and no more than `TEXT_MAX_PAGES` (30) pages is *digital*; anything else is treated as a scan.
+
+| Detected | Sent to Gemini |
+| --- | --- |
+| Digital, `PAPER_TEXT_ENABLED=true` | The text layer |
+| Scan, or the text path off (default) | The PDF inline |
+
+The route taken, the detected route and the marks check (`passed`, `failed` or `unavailable`) are stored on the paper. The marks check compares the extracted marks with the totals printed in the PDF text and fires on any difference, higher or lower. It is `unavailable`, never a pass, when no total can be read (including scans, which have no layer). On a failed check the worker retries the same input once at temperature 0, then re-runs once on the PDF, and keeps and flags the result if it still fails. Roll out with `PAPER_TEXT_ENABLED` off first and compare the stored routes with real uploads.
+
+### Local OCR, last resort
+
+The OCR tier is off by default (`PAPER_OCR_ENABLED=false`). When it is on and Gemini errors on the chosen input, the worker parses the PDF locally with LiteParse (OCRia-nano 1.5, CPU only) once and sends that text. If OCR times out after 60 seconds, fails, or returns empty or oversized text, or Gemini fails again, the job fails. OCR is not tried first because on a photographed paper its reading order can shift marks (`2 + 3` became `5 + 5` in the pilot, see [paper-ocr-pilot.md](../docs/paper-ocr-pilot.md)). [Model card](https://huggingface.co/llamaindex/OCRia-nano)
 
 From `python-backend/`, build the worker image and install the weights and ONNX Runtime into the Compose model volume. The download includes the model license. [Model license](https://huggingface.co/llamaindex/OCRia-nano/blob/main/LICENSE)
 
@@ -39,4 +50,4 @@ docker compose --env-file .env build workers
 docker compose --env-file .env run --rm --no-deps workers lit models pull ocria-nano@1.5.0
 ```
 
-Set `PAPER_OCR_ENABLED=true` in `.env`, then run `docker compose --env-file .env up -d --force-recreate workers`. The setting defaults to `false`.
+To enable the tier, set `PAPER_OCR_ENABLED=true` in `.env`, then run `docker compose --env-file .env up -d --force-recreate workers`. The setting defaults to `false`.
