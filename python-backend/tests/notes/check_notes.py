@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.genai import errors
 from sqlalchemy import insert, select, update
 
 import settings
@@ -13,7 +14,7 @@ from services.auth.student import CurrentStudent, current_student
 from services.db.engine import close_db, connection, open_db
 from services.db.models import Job, NoteChunk, Question, Student, Topic, TopicStats, Transcript
 from services.jobs.add import add_segment
-from services.jobs.update import finish_audio_job
+from services.jobs.update import MAX_ATTEMPTS, finish_audio_job
 from services.notes.ask import Answer
 from services.units.add import add_unit
 from services.units.get import get_unit
@@ -68,7 +69,8 @@ with test_db(), patch("services.ai.gemini.generate", side_effect=generate), patc
             assert client.post(f"/transcripts/{lecture}/finish").json()["status"] == "none"
             assert not process_next()
             finish_audio_job(job["id"], lecture, 0, 1000, [{"idx": 0, "duration_ms": 900, "size_bytes": 10,
-                "start_ms": 100, "transcript": "trees this will come in the exam"}])
+                "start_ms": 100, "transcript": "trees are a data structure with a root and leaves and this will come in the exam "
+                "so learn the traversal orders and the height of a balanced tree"}])
             assert client.post(f"/transcripts/{lecture}/finish").json()["status"] == "queued"
             assert process_next()
             notes = client.get(f"/transcripts/{lecture}/notes").json()
@@ -98,16 +100,34 @@ with test_db(), patch("services.ai.gemini.generate", side_effect=generate), patc
                 db.execute(update(Job).where(Job.kind == "text", Job.transcript_id == lecture).values(status="failed"))
             assert client.post(f"/transcripts/{lecture}/finish").json()["status"] == "queued"
             with patch("services.ai.gemini.generate", side_effect=RuntimeError("simulated worker failure")):
-                assert process_next()
+                for _ in range(MAX_ATTEMPTS):
+                    assert process_next()
             assert client.get(f"/transcripts/{lecture}/notes").json()["status"] == "failed"
             assert client.post(f"/transcripts/{lecture}/finish").json()["status"] == "queued"
             assert process_next()
         # 4. Long lectures split on segments and merge without another model call.
         calls.clear()
-        chunks = [{"id": str(i), "seq": i, "idx": 0, "content": "a" * 80_000} for i in range(2)]
-        result = generate_notes("a" * 160_000, chunks, ["Trees"])
+        chunks = [{"id": str(i), "seq": i, "idx": 0, "content": "word " * 16_000} for i in range(2)]
+        result = generate_notes("", chunks, ["Trees"])
         assert len(calls) == 2 and result.notes_markdown == "# Trees\n\n# Trees"
         assert '"chunk_idx": 1' in calls[1][0]
+        # 5. Upstream outages degrade instead of failing: the fast model falls back to the stronger one,
+        #    and notes fall back to the transcript when the provider is down for both.
+        calls.clear()
+        long_chunks = [{"id": "1", "seq": 0, "idx": 0, "content": "trees " * 30}]
+
+        def fast_down(prompt, schema, **kwargs):
+            if kwargs.get("model") == settings.GEMINI_FAST_MODEL:
+                raise errors.APIError(504, {"error": {"code": 504}})
+            calls.append(kwargs)
+            return LectureNotes(title="Trees", summary="", notes_markdown="# Trees", hints=[], chunk_topics=[])
+
+        with patch("services.ai.gemini.generate", side_effect=fast_down):
+            result = generate_notes("", long_chunks, ["Trees"])
+            assert result.title == "Trees" and calls[0]["model"] == settings.GEMINI_MODEL
+        with patch("services.ai.gemini.generate", side_effect=errors.APIError(504, {"error": {"code": 504}})):
+            result = generate_notes("", long_chunks, ["Trees"])
+            assert result.notes_markdown.startswith("trees trees") and result.hints == []
     finally:
         close_db()
 print("notes ok")

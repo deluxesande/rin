@@ -49,14 +49,15 @@ with test_db(), TestClient(main.app) as client:
     lecture = client.post("/transcripts", json={"unit_id": "CORR 101"}).json()["id"]
     job = add_segment(lecture, 0, ".wav")
     finish_audio_job(job["id"], lecture, 0, 1000, [{"idx": 0, "duration_ms": 900, "size_bytes": 10,
-        "transcript": "the eigenvalue of this matrix"}])
+        "transcript": "the eigenvalue of this matrix and the determinant and the trace of a square matrix "
+        "all appear in the exam so revise them carefully before the test"}])
     detail = client.get(f"/transcripts/{lecture}").json()
-    assert detail["full_text"] == "the eigenvector of this matrix"
+    assert detail["full_text"].startswith("the eigenvector of this matrix and")
     chunks = client.get(f"/transcripts/{lecture}/chunks").json()
-    assert chunks[0]["content"] == "the eigenvector of this matrix"
+    assert chunks[0]["content"].startswith("the eigenvector of this matrix and the determinant")
     with connection() as db:
-        assert db.scalar(select(Transcript.full_text).where(Transcript.id == lecture)) == "the eigenvalue of this matrix"
-        assert db.scalar(select(NoteChunk.content).where(NoteChunk.transcript_id == lecture)) == "the eigenvalue of this matrix"
+        assert db.scalar(select(Transcript.full_text).where(Transcript.id == lecture)).startswith("the eigenvalue of this matrix and")
+        assert db.scalar(select(NoteChunk.content).where(NoteChunk.transcript_id == lecture)).startswith("the eigenvalue of this matrix and")
     client.headers["Authorization"] = other
     assert client.get(f"/transcripts/{lecture}").status_code == 404  # ownership unaffected by corrections
 

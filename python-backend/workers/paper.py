@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 import settings
 from services.ai import gemini
-from services.jobs.update import claim_job, fail_job
+from services.jobs.update import claim_job, fail_job, retry_job
 from services.papers.detect import BlankPaper, Detection, Route, detect
 from services.papers.get import get_paper
 from services.papers.marks import Marks, check_marks
@@ -138,5 +138,5 @@ def process_next() -> bool:
         # The original PDF remains in storage as the record.
     except Exception:
         traceback.print_exc()
-        fail_job(job["id"])
+        retry_job(job["id"])
     return True
