@@ -6,7 +6,7 @@
 2. Compare the original Vosk path, the corrected path if applicable, and local Whisper. Feed each the same audio and score against reference transcripts. Include clear and difficult speech; use real lecture clips to validate any result from general speech fixtures.
 3. Measure word error rate and break it into substitutions, deletions, and insertions. Report elapsed time and peak memory under the same two-core, 4 GiB CPU-only limit. Don't select a production model from the pilot alone.
 
-No external transcription API, transcript cache, or text-only predictor in this pass. Revisit course vocabulary only if course terms remain a recurring error after the baseline comparison.
+No external transcription API, transcript cache, or text-only predictor in this pass. Revisit course vocabulary only if course terms remain a recurring error after the baseline comparison; that work is planned in [transcript term fixes](transcript-term-fixes.md).
 
 ## First run
 
