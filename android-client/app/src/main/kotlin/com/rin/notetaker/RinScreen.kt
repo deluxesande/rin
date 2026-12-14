@@ -271,7 +271,7 @@ private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
                 note == NewNoteSession.Discarded -> "Recording discarded."
                 lecture == null -> "The recording wasn’t saved."
                 app.shortRecording?.id == lecture.id -> "Choose whether to save this short recording."
-                result?.status == "done" -> "Processing finished. No notes are available."
+                result?.isComplete == true -> "Processing finished. No notes are available."
                 else -> "Recording saved on this device. No notes yet."
             }
             Text(placeholder, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -766,10 +766,11 @@ private enum class LectureWork(val label: String) {
 
 private fun lectureWork(app: MainActivity, lecture: Lecture, result: LectureContent?): LectureWork? = when {
     app.uploadingLectureId == lecture.id -> LectureWork.Uploading
+    lecture.audioFailed -> LectureWork.TranscriptFailed
     !lecture.submitted && app.failedUploadCourse(lecture) != null -> LectureWork.UploadFailed
     result?.status == "failed" && result.canRetryNotes -> LectureWork.NotesFailed
     result?.status == "failed" -> LectureWork.TranscriptFailed
-    lecture.submitted && result?.status != "done" -> LectureWork.Processing
+    lecture.submitted && result?.isComplete != true -> LectureWork.Processing
     else -> null
 }
 
@@ -777,7 +778,7 @@ private fun retryUploadCourse(app: MainActivity, lecture: Lecture): String? =
     app.failedUploadCourse(lecture)?.takeIf { id -> app.uploadCourses(lecture).any { it.id == id } }
 
 private fun hasManualSend(app: MainActivity, lecture: Lecture): Boolean =
-    !lecture.submitted && app.shortRecording?.id != lecture.id && app.uploadingLectureId != lecture.id &&
+    !lecture.submitted && !lecture.audioFailed && app.shortRecording?.id != lecture.id && app.uploadingLectureId != lecture.id &&
         retryUploadCourse(app, lecture) == null
 
 private fun manualSendAction(app: MainActivity, lecture: Lecture, setMenu: (RinMenu?) -> Unit): SheetAction {

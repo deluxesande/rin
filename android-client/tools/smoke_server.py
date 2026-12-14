@@ -2,9 +2,11 @@
 
 from email import policy
 from email.parser import BytesParser
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import sys
+import time
 
 TRANSCRIPT = "00000000-0000-4000-8000-000000000101"
 JOB = "00000000-0000-4000-8000-000000000201"
@@ -24,7 +26,7 @@ NOTES = """## How cells use energy
 ATP → ADP + phosphate
 ```
 """
-state = {"created": False, "audio": b"", "confirmed": False, "finished": False}
+state = {"created": False, "audio": b"", "confirmed": False, "finished": False, "retry": "--retry-notes" in sys.argv}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -49,11 +51,14 @@ class Handler(BaseHTTPRequestHandler):
             case "/units":
                 self.reply(200, [{"id": UNIT, "name": "Biology"}, {"id": "CSC 201", "name": "Data Structures"}])
             case path if path.split("?", 1)[0] == "/transcripts":
-                self.reply(200, [{"id": TRANSCRIPT, "status": "done", "title": "Cellular energy",
+                status = "failed" if state["retry"] else "done"
+                self.reply(200, [{"id": TRANSCRIPT, "status": status, "title": "Cellular energy",
                                   "preview": "Cells store usable energy in ATP."}] if state["finished"] else [])
             case path if path == f"/transcripts/{TRANSCRIPT}":
                 self.reply(200, {"full_text": "Cells use the energy stored in ATP.", "segments": [{"status": "done"}]})
             case path if path == f"/transcripts/{TRANSCRIPT}/notes" and state["finished"]:
+                if state["retry"]:
+                    return self.reply(200, {"status": "failed"})
                 self.reply(200, {"status": "done", "title": "Cellular energy", "notes": NOTES})
             case _:
                 self.reply(404)
@@ -97,6 +102,10 @@ class Handler(BaseHTTPRequestHandler):
                 state["confirmed"] = True
                 self.reply(200, {"status": "queued"})
             case path if path == f"/transcripts/{TRANSCRIPT}/finish" and state["confirmed"] and data == {"expected_segments": 1}:
+                if state["finished"] and state["retry"]:
+                    # Let a stale poll observe the failure while the retry is in flight.
+                    time.sleep(9)
+                    state["retry"] = False
                 state["finished"] = True
                 self.reply(200, {"status": "none"})
             case _:
@@ -105,4 +114,4 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("Emulator fixture: http://10.0.2.2:18080 for both API and auth", flush=True)
-    HTTPServer(("127.0.0.1", 18080), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", 18080), Handler).serve_forever()

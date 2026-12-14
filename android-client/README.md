@@ -33,6 +33,8 @@ Run `python3 tools/smoke_server.py` from `android-client/` and install the debug
 4. Open *Cellular energy* and check that the Notes tab renders the heading, bold, italics, underline, list, link, table, and code block. The Transcript tab should show plain text. Go back to the library, search `Biology`, and verify both the matching course and its lecture appear. Clear the query to show both courses again.
 5. Check the folder preview, recorder, and reader in light and dark mode with enlarged text. See [DESIGN.md](../DESIGN.md) for the Android UI rules.
 
+**Retry regression:** Start a fresh fixture with `python3 tools/smoke_server.py --retry-notes` and repeat steps 1–3. After notes fail, leave the lecture, reopen it and tap **Try again** within four seconds. The fixture delays the second `/finish` for nine seconds. The transcript must stay visible with the processing orb throughout, without a failed toast or another retry mark. Notes should appear on the next poll.
+
 ## Deleting a folder
 
 **Delete folder** permanently removes a local folder and its notes and audio. It does not delete a server course or move recordings to Inbox.

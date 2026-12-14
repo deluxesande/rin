@@ -19,6 +19,8 @@ internal data class LectureContent(
 internal data class Account(val id: String, val name: String, val courses: List<Course>)
 internal data class Correction(val id: String, val wrong: String, val right: String)
 
+internal class AudioProcessingFailed : IllegalStateException("Audio processing failed on the server. Your recording is still on this device.")
+
 internal class RinApi(apiAddress: String, authAddress: String, private val devStudent: String? = null) {
     private val api = address(apiAddress)
     private val auth = address(authAddress)
@@ -69,12 +71,14 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
     fun sendLecture(id: String, audio: File) {
         val base = "/transcripts/${UUID.fromString(id)}"
         val part = post("$base/segments", "Register audio", JSONObject().put("seq", 0).put("filename", "lecture.m4a"))
-        if (part.optString("status") == "failed") error("Audio processing failed on the server. Your recording is still on this device.")
+        if (part.optString("status") == "failed") throw AudioProcessingFailed()
         part.optJSONObject("upload")?.let { form ->
             upload(form, audio)
             val job = UUID.fromString(part.getString("job_id"))
             val confirmed = post("/jobs/$job/uploaded", "Confirm audio", JSONObject())
-            check(confirmed.optString("status") in setOf("queued", "processing", "done")) { "The server did not accept this audio." }
+            val status = confirmed.optString("status")
+            if (status == "failed") throw AudioProcessingFailed()
+            check(status in setOf("queued", "processing", "done")) { "The server did not accept this audio." }
         }
         finishLecture(id)
     }
@@ -112,8 +116,9 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun content(id: String): LectureContent {
         val base = "/transcripts/${UUID.fromString(id)}"
-        val transcript = JSONObject(get(base))
+        // Notes finish last. Read them first so a newer success can't hide an older partial transcript.
         val notes = JSONObject(get("$base/notes"))
+        val transcript = JSONObject(get(base))
         val segments = transcript.optJSONArray("segments") ?: JSONArray()
         val segmentStatuses = List(segments.length()) { segments.getJSONObject(it).optString("status") }
         val failed = "failed" in segmentStatuses

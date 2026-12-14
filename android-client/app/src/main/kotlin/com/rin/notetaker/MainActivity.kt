@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -431,12 +432,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Polls until the lecture is processed, so notes appear on their own. A check mark marks it done. */
-    private val watching = mutableSetOf<String>()
+    private val watching = mutableMapOf<String, Job>()
 
     private fun watch(lecture: Lecture) {
         val client = api ?: return
-        if (!watching.add(lecture.id)) return
-        jobs.launch {
+        if (lecture.id in watching) return
+        watching[lecture.id] = jobs.launch {
             try {
                 repeat(60) {
                     delay(4000)
@@ -445,13 +446,13 @@ class MainActivity : ComponentActivity() {
                     if (api !== client || lectures.none { it.id == lecture.id }) return@launch
                     content = content + (lecture.id to result)
                     remember(lecture.id, result)
-                    if (result.status == "done" || result.status == "failed") {
+                    if (result.isComplete || result.status == "failed") {
                         showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
                         return@launch
                     }
                 }
             } finally {
-                watching.remove(lecture.id)
+                watching.remove(lecture.id, coroutineContext.job)
             }
         }
     }
@@ -475,12 +476,12 @@ class MainActivity : ComponentActivity() {
         val saved = lectures.firstOrNull { it.id == lecture.id }?.saved
         if (lecture.submitted && owner() == lecture.owner && saved?.isComplete != true) {
             refresh(lecture)
-            if (content[lecture.id]?.status != "done") watch(lecture)
+            if (content[lecture.id]?.isComplete != true) watch(lecture)
         }
     }
 
     internal fun uploadCourses(lecture: Lecture): List<Course> {
-        if (lecture.submitted || !visible(lecture) || shortRecording?.id == lecture.id) return emptyList()
+        if (lecture.submitted || lecture.audioFailed || !visible(lecture) || shortRecording?.id == lecture.id) return emptyList()
         val courses = account?.courses ?: return emptyList()
         return when (lecture.unit) {
             "" -> courses
@@ -492,7 +493,7 @@ class MainActivity : ComponentActivity() {
     internal fun failedUploadCourse(lecture: Lecture): String? = failedUploads[lecture.id]
 
     internal fun sendRecording(lecture: Lecture, course: String) = task("Uploading") {
-        val current = lectures.firstOrNull { it.id == lecture.id && !it.submitted } ?: return@task
+        val current = lectures.firstOrNull { it.id == lecture.id && !it.submitted && !it.audioFailed } ?: return@task
         if (shortRecording?.id == lecture.id) return@task
         uploadingLectureId = lecture.id
         val client = api ?: error("Sign in to send the recording.")
@@ -513,6 +514,10 @@ class MainActivity : ComponentActivity() {
                 store.save(updated)
             }
         } catch (error: CancellationException) {
+            throw error
+        } catch (error: AudioProcessingFailed) {
+            failedUploads.remove(lecture.id)
+            withContext(Dispatchers.IO) { store.save(updated.copy(audioFailed = true)) }
             throw error
         } catch (error: Exception) {
             failedUploads[lecture.id] = course
@@ -536,7 +541,8 @@ class MainActivity : ComponentActivity() {
         val client = api ?: return@task
         val result = content[lecture.id] ?: return@task
         if (lecture.owner != owner() || !result.canRetryNotes) return@task
-        // Show processing as soon as the request starts, without dropping an already completed transcript.
+        // A poll started before /finish can still return the previous failure.
+        watching.remove(lecture.id)?.cancel()
         content = content + (lecture.id to result.copy(status = "queued", canRetryNotes = false))
         try {
             withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
@@ -605,8 +611,10 @@ class MainActivity : ComponentActivity() {
         if (pending.isEmpty()) return
         jobs.launch {
             for (lecture in pending) {
+                val previous = content[lecture.id]
                 val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: continue
                 if (api !== client) return@launch
+                if (content[lecture.id] !== previous) continue
                 content = content + (lecture.id to result)
                 remember(lecture.id, result)
             }
