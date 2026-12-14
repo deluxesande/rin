@@ -32,7 +32,7 @@ Use warm neutrals for the library and distinct light and dark Material 3 schemes
 
 ## Typography
 
-Use Material 3 type roles and Android font scaling. `headlineLarge` is the Library heading; `headlineMedium` names the open lecture; `bodyLarge` is for reading notes and transcripts. Section titles and paper-preview titles are semibold. Save the display scale for the recording timer.
+Use Material 3 type roles and Android font scaling. `headlineLarge` is the Home, Notes and Papers heading; `headlineMedium` names the open lecture; `bodyLarge` is for reading notes and transcripts. Section titles and paper-preview titles are semibold. Save the display scale for the recording timer.
 
 ## Layout
 
@@ -61,7 +61,10 @@ Paper and search use 12 dp corners. Give the folder back a tab silhouette and th
 - **Empty states:** a centred icon tile that floats gently, a title, at most one short line, and one action. Search with no results uses the search icon; an empty library uses the mic; no folders uses the folder.
 - **Recording pipeline:** follow the [Android guide](android-client/README.md#record-and-send) for filing and upload behavior. Recordings save locally first; very short recordings ask whether to keep or discard. A recording made inside a folder is filed there. If signed in with automatic processing enabled, Rin uploads after capture to the recording’s course or to Inbox, then displays real processed content when it arrives. Sorting into a folder is optional and can happen later.
 
-- **Profile and settings:** the profile button (the student's initial, or a person icon when signed out) sits at the top right of Library, Notes, Courses and Settings, and opens Account (sign-in and server). The fourth nav slot is Settings: microphone, automatic processing, theme (Auto, Light, Dark), haptics, and a developer section in debug builds. Preferences apply immediately and are remembered.
+- **Navigation:** four bottom tabs, Home, Notes, Papers and Activity, with the mic and its orb raised in the centre of the bar. The mic stays on Home, Notes and Activity and closes away on Papers, where the four tabs share the bar. There is no app-wide course switcher: folders manage courses, and a folder is a server course or a local-only folder, with Inbox for unfiled lectures.
+- **Home:** a few calm cards, no chart spam. **What to revise next** ranks the top three likely exam topics across all course folders by the server's score; each row shows the topic, a small course label and a plain reason from real counts ("in 4 of 5 papers · 2 lecturer hints"), and opens that topic's questions, newest year first, as plain text. **Continue** is the latest lecture, with a small processing orb only while it is processing. **Last 4 weeks** is the existing heatmap, Monday first, and opens Activity. One compact block shows four real numbers: recording time this week, lectures this month, papers processed and questions available; a dash means the server has not been read. Empty states get one guiding card instead of the topics: record your first lecture, connect Rin, or add a past paper. The Ask field arrives with the Ask phase.
+- **Folder on a note:** quiet muted text beside the date ("Dec 14, 2026 · Data Structures", "Inbox" when unfiled), with no container, icon or arrow. Where it can be changed the whole line is a 48 dp target that opens the move-to-folder sheet.
+- **Profile and settings:** the profile button (the student's initial, or a person icon when signed out) sits at the top right of Home, Notes and Papers. It opens a small menu with Profile (account, sign-in and server) and Settings (microphone, automatic processing, theme, haptics, dictionary); Settings is a page with a back arrow, not a tab.
 
 ## Do's and Don'ts
 

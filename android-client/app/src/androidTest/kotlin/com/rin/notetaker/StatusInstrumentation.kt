@@ -22,6 +22,7 @@ class StatusInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        if (options.getString("suite") == "home") { val (code, bundle) = HomeInstrumentation(this, options).run(); finish(code, bundle); return }
         val result = Bundle()
         var outcome = Activity.RESULT_CANCELED
         var activity: MainActivity? = null
