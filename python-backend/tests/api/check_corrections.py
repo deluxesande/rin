@@ -56,8 +56,10 @@ with test_db(), TestClient(main.app) as client:
     chunks = client.get(f"/transcripts/{lecture}/chunks").json()
     assert chunks[0]["content"].startswith("the eigenvector of this matrix and the determinant")
     with connection() as db:
-        assert db.scalar(select(Transcript.full_text).where(Transcript.id == lecture)).startswith("the eigenvalue of this matrix and")
-        assert db.scalar(select(NoteChunk.content).where(NoteChunk.transcript_id == lecture)).startswith("the eigenvalue of this matrix and")
+        stored = db.scalar(select(Transcript.full_text).where(Transcript.id == lecture))
+        assert stored is not None and stored.startswith("the eigenvalue of this matrix and")
+        note = db.scalar(select(NoteChunk.content).where(NoteChunk.transcript_id == lecture))
+        assert note is not None and note.startswith("the eigenvalue of this matrix and")
     client.headers["Authorization"] = other
     assert client.get(f"/transcripts/{lecture}").status_code == 404  # ownership unaffected by corrections
 
