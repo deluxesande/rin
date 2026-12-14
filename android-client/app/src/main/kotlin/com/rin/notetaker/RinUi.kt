@@ -446,7 +446,7 @@ private fun RinProcessingLine(step: Int?, uploadProgress: Float?) {
     Box(Modifier.widthIn(max = 320.dp).graphicsLayer { alpha = if (reduced || step == null) 1f else .82f + .18f * breath.value }
         .clearAndSetSemantics {
             liveRegion = LiveRegionMode.Polite
-            contentDescription = line
+            contentDescription = processingAnnouncement(step, stalled)
         }, contentAlignment = Alignment.Center) {
         androidx.compose.animation.AnimatedContent(line, transitionSpec = {
             if (reduced) androidx.compose.animation.fadeIn(tween(160)) togetherWith androidx.compose.animation.fadeOut(tween(120))

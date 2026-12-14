@@ -33,6 +33,13 @@ class ProcessingStepTest {
         }
     }
 
+    @Test fun `the spoken announcement names the stage while the visible line does not`() {
+        assertEquals("Uploading. Getting it safely over", processingAnnouncement(0, false))
+        assertEquals("Transcribing. Still going, this one’s long", processingAnnouncement(1, true))
+        assertEquals("Writing notes. Pulling it together", processingAnnouncement(2, false))
+        assertEquals("Checking. Checking in on it", processingAnnouncement(null, false))
+    }
+
     @Test fun `a stalled known stage reassures instead of implying progress`() {
         for (step in 0..2) {
             assertNotEquals(processingLine(step, false), processingLine(step, true))

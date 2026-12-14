@@ -47,6 +47,12 @@ internal fun processingLine(step: Int?, stalled: Boolean): String = when (step) 
     else -> "Checking in on it"
 }
 
+/** Spoken only: the visible line avoids step names, so TalkBack gets the stage name too. */
+internal fun processingAnnouncement(step: Int?, stalled: Boolean): String {
+    val stage = when (step) { 0 -> "Uploading"; 1 -> "Transcribing"; 2 -> "Writing notes"; else -> "Checking" }
+    return "$stage. ${processingLine(step, stalled)}"
+}
+
 /** How long a known stage may show no change (new upload bytes, or a new stage) before the line reassures. */
 internal fun stallAfterMs(step: Int?): Long? = when (step) {
     0 -> 15_000L
