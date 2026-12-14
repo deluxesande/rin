@@ -65,6 +65,14 @@ def fail_job(job_id: str) -> None:
         db.execute(update(Job).where(Job.id == job_id).values(status="failed"))
 
 
+def retry_job(job_id: str) -> None:
+    # Upstream 5xx/timeouts are worth another run; a job that keeps failing is not.
+    stmt = update(Job).where(Job.id == job_id).values(
+        status=case((Job.attempts >= MAX_ATTEMPTS, "failed"), else_="queued"))
+    with connection() as db:
+        db.execute(stmt)
+
+
 def requeue_stale(stale_seconds: int) -> int:
     # A worker that died mid-job leaves it 'processing'. Put it back, or fail it after MAX_ATTEMPTS.
     stmt = (
