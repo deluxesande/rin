@@ -95,3 +95,48 @@ internal fun stripDays(today: LocalDate, weeks: Int = 4): List<List<LocalDate>> 
     val first = weekStart(today).minusWeeks((weeks - 1).toLong())
     return List(weeks) { w -> List(7) { d -> first.plusDays((w * 7 + d).toLong()) } }
 }
+
+// ---- Adding a past paper ----
+
+internal const val MAX_PAPER_BYTES = 20L * 1024 * 1024
+private const val FIRST_PAPER_YEAR = 1990
+
+/** Why adding a paper stopped. Each reads differently to the student and offers a different next step. */
+internal enum class PaperProblem { NotPdf, TooLarge, Register, Upload }
+
+internal class PaperException(val problem: PaperProblem, cause: Throwable? = null) : Exception(cause)
+
+/** The server accepts years 1990 through next year. Null means valid. */
+internal fun paperYearProblem(year: Int?, thisYear: Int): String? = when {
+    year == null -> "Enter the year of the paper."
+    year < FIRST_PAPER_YEAR || year > thisYear + 1 -> "Use a year from $FIRST_PAPER_YEAR to ${thisYear + 1}."
+    else -> null
+}
+
+/** The server needs a .pdf filename of 1 to 255 characters. */
+internal fun isPdfName(name: String): Boolean = name.length in 1..255 && name.endsWith(".pdf", ignoreCase = true) && '\u0000' !in name
+
+/** A PDF starts with its signature; the worker checks it too, so failing early saves a doomed upload. */
+internal fun hasPdfSignature(head: ByteArray): Boolean = head.size >= 5 && String(head, 0, 5, Charsets.ISO_8859_1) == "%PDF-"
+
+/** A chosen course code: trimmed, 1 to 100 characters, and a name that is not blank. */
+internal fun newCourseProblem(code: String, name: String): String? = when {
+    code.trim().isEmpty() -> "Enter the course code, like CSC 2101."
+    code.trim().length > 100 -> "Keep the course code under 100 characters."
+    name.trim().isEmpty() -> "Enter the course name."
+    else -> null
+}
+
+internal class PaperEntry(val unitId: String, val paper: PaperRow)
+
+/** Papers of the chosen courses (all when [unitId] is null), grouped by year, newest year first. */
+internal fun papersByYear(units: List<UnitRevision>, unitId: String?): List<Pair<Int, List<PaperEntry>>> = units
+    .filter { unitId == null || it.unitId == unitId }
+    .flatMap { unit -> unit.papers.map { PaperEntry(unit.unitId, it) } }
+    .groupBy { it.paper.year }
+    .toSortedMap(compareByDescending { it })
+    .map { (year, rows) -> year to rows.sortedBy { it.unitId } }
+
+/** Topics of the chosen courses (all when [unitId] is null), ranked as on Home. */
+internal fun topicsFor(units: List<UnitRevision>, unitId: String?, limit: Int = 100): List<RankedTopic> =
+    rankTopics(units.filter { unitId == null || it.unitId == unitId }, limit)

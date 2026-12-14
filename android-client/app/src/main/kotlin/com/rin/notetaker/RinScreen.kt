@@ -144,12 +144,13 @@ internal fun RinScreen(app: MainActivity) {
                 app.accountOpen -> app.accountOpen = false
                 app.selected != null -> app.selected = null
                 app.openTopic != null -> app.closeTopic()
+                app.paperAddOpen -> app.closeAddPaper()
                 app.settingsOpen -> app.settingsOpen = false
                 app.currentCourse != null -> app.currentCourse = null
                 tab != NAV_HOME -> tab = NAV_HOME
             }
         }
-        val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || app.settingsOpen || app.openTopic != null
+        val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || app.settingsOpen || app.openTopic != null || app.paperAddOpen
         val goBack = { if (recording != null) app.stopRecording() else back() }
         BackHandler(subpage || newNote != null || recording != null || tab != NAV_HOME) {
             goBack()
@@ -163,11 +164,12 @@ internal fun RinScreen(app: MainActivity) {
                     moving != null -> "Move to folder"
                     app.accountOpen -> "Account"
                     selected != null -> "Lecture"
+                    app.paperAddOpen -> "Add paper"
                     app.settingsOpen -> "Settings"
                     app.openTopic != null -> "Topic"
                     else -> app.currentCourse?.name.orEmpty()
                 }, if (subpage && recording == null) back else null) {
-                    if (recording == null && moving == null && !app.accountOpen && !app.settingsOpen && app.openTopic == null) {
+                    if (recording == null && moving == null && !app.accountOpen && !app.settingsOpen && app.openTopic == null && !app.paperAddOpen) {
                         val target = if (selected != null) RinMenu.ForLecture(selected) else app.currentCourse?.let { RinMenu.ForFolder(it) }
                         if (target != null) RinIconButton("more", "More actions", { menu = target })
                     }
@@ -206,6 +208,7 @@ internal fun RinScreen(app: MainActivity) {
                         when {
                             app.accountOpen -> AccountView(app)
                             selected != null -> key(selected.id) { LectureView(app, selected) { menu = it } }
+                            app.paperAddOpen -> AddPaperView(app)
                             app.settingsOpen -> SettingsView(app)
                             app.openTopic != null -> TopicQuestionsView(app)
                             else -> when (tab) {

@@ -84,4 +84,58 @@ class PastPapersTest {
         for (waiting in listOf("uploading", "queued", "", "unexpected")) assertEquals(PaperState.Waiting, paperState(waiting))
         assertEquals("Couldn’t read", PaperState.Failed.label)
     }
+
+    @Test fun `paper year follows the server's range`() {
+        assertNull(paperYearProblem(2025, 2026))
+        assertNull(paperYearProblem(1990, 2026))
+        assertNull(paperYearProblem(2027, 2026)) // next year is allowed
+        assertNotNull(paperYearProblem(1989, 2026))
+        assertNotNull(paperYearProblem(2028, 2026))
+        assertNotNull(paperYearProblem(null, 2026))
+    }
+
+    @Test fun `only real pdf names and signatures pass`() {
+        assertTrue(isPdfName("exam.pdf")); assertTrue(isPdfName("EXAM.PDF"))
+        assertFalse(isPdfName("exam.docx")); assertFalse(isPdfName(".pdfx")); assertFalse(isPdfName("")); assertFalse(isPdfName("a".repeat(252) + ".pdf"))
+        assertFalse(isPdfName("bad\u0000.pdf"))
+        assertTrue(hasPdfSignature("%PDF-1.7".toByteArray()))
+        assertFalse(hasPdfSignature("PK\u0003\u0004zip".toByteArray()))
+        assertFalse(hasPdfSignature("%PD".toByteArray()))
+        assertEquals(20L * 1024 * 1024, MAX_PAPER_BYTES)
+    }
+
+    @Test fun `a new course needs a code and a name`() {
+        assertNull(newCourseProblem("CSC 2101", "Data Structures"))
+        assertNotNull(newCourseProblem("  ", "Data Structures"))
+        assertNotNull(newCourseProblem("CSC 2101", " "))
+        assertNotNull(newCourseProblem("x".repeat(101), "Name"))
+    }
+
+    @Test fun `papers group by year newest first and filter by course`() {
+        val a = UnitRevision("CSC 2101", emptyList(), listOf(PaperRow("1", 2024, "A24", "done"), PaperRow("2", 2022, "A22", "done")))
+        val b = UnitRevision("MAT 1100", emptyList(), listOf(PaperRow("3", 2024, "B24", "processing"), PaperRow("4", 2023, "B23", "failed")))
+        val all = papersByYear(listOf(a, b), null)
+        assertEquals(listOf(2024, 2023, 2022), all.map { it.first })
+        assertEquals(listOf("CSC 2101", "MAT 1100"), all.first().second.map { it.unitId })
+        assertEquals(listOf(2024, 2022), papersByYear(listOf(a, b), "CSC 2101").map { it.first })
+        assertTrue(papersByYear(listOf(a, b), "PHY 1200").isEmpty())
+    }
+
+    @Test fun `topics filter by course and keep the global ranking`() {
+        val a = UnitRevision("A", listOf(topic("t1", "A", .5, 1), topic("t2", "A", .9, 1)), listOf(paper()))
+        val b = UnitRevision("B", listOf(topic("t3", "B", .7, 1)), listOf(paper()))
+        assertEquals(listOf("t2", "t3", "t1"), topicsFor(listOf(a, b), null).map { it.topic.id })
+        assertEquals(listOf("t2", "t1"), topicsFor(listOf(a, b), "A").map { it.topic.id })
+    }
+
+    @Test fun `every paper failure names what happened and the next step`() {
+        for (problem in PaperProblem.values()) {
+            val copy = paperFailureCopy(problem)
+            assertTrue(copy.heading.isNotBlank() && copy.detail.isNotBlank())
+            assertTrue(copy.icon == "cloudError" || copy.icon == "documentError")
+        }
+        assertEquals("cloudError", paperFailureCopy(PaperProblem.Upload).icon)
+        assertTrue(paperFailureCopy(PaperProblem.Upload).detail.contains("unchanged"))
+        assertTrue(paperFailureCopy(PaperProblem.TooLarge).detail.contains("20 MB"))
+    }
 }

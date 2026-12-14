@@ -28,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 private const val LOCAL_FOLDER = "local:"
@@ -229,6 +230,155 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun closeTopic() { openTopic = null; topicDetail = null; topicFailed = false }
+
+    // ---- Adding a past paper ----
+
+    internal sealed interface PaperAdd {
+        data object Form : PaperAdd
+        data class Sending(val unit: String, val name: String, val fraction: Float?) : PaperAdd
+        data class Sent(val unit: String, val name: String) : PaperAdd
+        data class Failed(val unit: String, val name: String, val problem: PaperProblem) : PaperAdd
+    }
+
+    /** A chosen PDF copied into the app's cache, with the ticket once the server has registered it. */
+    private class PendingPaper(val unit: String, val year: Int, val name: String, val file: File, var ticket: RinApi.UploadTicket? = null)
+
+    internal var paperAddOpen by mutableStateOf(false)
+        private set
+    internal var paperAdd by mutableStateOf<PaperAdd>(PaperAdd.Form)
+        private set
+    private var pendingPaper: PendingPaper? = null
+    private var pendingUnit = ""
+    private var pendingYear = 0
+
+    private val pickPaper = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) startPaperUpload(pendingUnit, pendingYear, uri)
+    }
+
+    internal fun openAddPaper() {
+        if (paperAdd is PaperAdd.Sending) { paperAddOpen = true; return }
+        paperAdd = PaperAdd.Form
+        paperAddOpen = true
+    }
+
+    /** Closing never cancels an upload in progress; the result still arrives as a message. */
+    internal fun closeAddPaper() {
+        paperAddOpen = false
+        if (paperAdd !is PaperAdd.Sending) { paperAdd = PaperAdd.Form; discardPending() }
+    }
+
+    internal fun backToPaperForm() { discardPending(); paperAdd = PaperAdd.Form }
+
+    private fun discardPending() { pendingPaper?.file?.delete(); pendingPaper = null }
+
+    /** Opens the system document picker for a PDF; the course and year are kept until the file comes back. */
+    internal fun choosePaper(unit: String, year: Int) {
+        pendingUnit = unit
+        pendingYear = year
+        pickPaper.launch(arrayOf("application/pdf"))
+    }
+
+    /** Copies the PDF into the cache (checking name, size and signature), then registers, uploads and queues it. */
+    internal fun startPaperUpload(unit: String, year: Int, uri: android.net.Uri) {
+        val client = api ?: return
+        if (paperAdd is PaperAdd.Sending) return
+        val name = displayName(uri)
+        paperAdd = PaperAdd.Sending(unit, name, null)
+        jobs.launch {
+            discardPending()
+            val pending = try {
+                withContext(Dispatchers.IO) { copyPdf(uri, unit, year, name) }
+            } catch (error: PaperException) {
+                paperAdd = PaperAdd.Failed(unit, name, error.problem)
+                return@launch
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                paperAdd = PaperAdd.Failed(unit, name, PaperProblem.Upload)
+                return@launch
+            }
+            pendingPaper = pending
+            sendPaper(client, pending)
+        }
+    }
+
+    internal fun retryPaper() {
+        val client = api ?: return
+        val pending = pendingPaper ?: return backToPaperForm()
+        if (paperAdd is PaperAdd.Sending) return
+        jobs.launch { sendPaper(client, pending) }
+    }
+
+    private suspend fun sendPaper(client: RinApi, pending: PendingPaper) {
+        paperAdd = PaperAdd.Sending(pending.unit, pending.name, null)
+        var stage = PaperProblem.Register
+        try {
+            withContext(Dispatchers.IO) {
+                // A registered paper keeps its ticket, so retrying an upload doesn't create a second paper.
+                val ticket = pending.ticket ?: client.createPaper(pending.unit, pending.year, pending.name).also { pending.ticket = it }
+                stage = PaperProblem.Upload
+                client.uploadPaper(ticket, pending.file) { sent ->
+                    jobs.launch { (paperAdd as? PaperAdd.Sending)?.let { paperAdd = it.copy(fraction = displayedUploadFraction(sent)) } }
+                }
+                client.confirmUploaded(ticket.jobId)
+            }
+            discardPending()
+            paperAdd = PaperAdd.Sent(pending.unit, pending.name)
+            showToast(ToastKind.Success)
+            loadHome(force = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            paperAdd = PaperAdd.Failed(pending.unit, pending.name, stage)
+        }
+    }
+
+    private fun displayName(uri: android.net.Uri): String = runCatching {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+
+    private fun copyPdf(uri: android.net.Uri, unit: String, year: Int, name: String): PendingPaper {
+        if (!isPdfName(name)) throw PaperException(PaperProblem.NotPdf)
+        val target = File(cacheDir, "paper-${System.nanoTime()}.pdf")
+        try {
+            val stream = contentResolver.openInputStream(uri) ?: throw PaperException(PaperProblem.Upload)
+            stream.use { input ->
+                val head = ByteArray(5)
+                var read = 0
+                while (read < head.size) { val n = input.read(head, read, head.size - read); if (n < 0) break; read += n }
+                if (!hasPdfSignature(head.copyOf(read))) throw PaperException(PaperProblem.NotPdf)
+                target.outputStream().use { out ->
+                    out.write(head, 0, read)
+                    var total = read.toLong()
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_PAPER_BYTES) throw PaperException(PaperProblem.TooLarge)
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+            return PendingPaper(unit, year, name, target)
+        } catch (error: Exception) {
+            target.delete()
+            throw error
+        }
+    }
+
+    /** Creates a course (a folder with a unit behind it) and refreshes the account so it appears as a folder. */
+    internal fun addCourse(code: String, name: String, onCreated: (String) -> Unit) = task("Creating course") {
+        val client = api ?: error("Sign in to add a course.")
+        val id = code.trim()
+        withContext(Dispatchers.IO) { client.ensureUnit(id, name.trim()) }
+        val updated = withContext(Dispatchers.IO) { client.account() }
+        account = updated
+        loadHome(force = true)
+        onCreated(updated.courses.firstOrNull { it.id.equals(id, ignoreCase = true) }?.id ?: id)
+    }
     private var previews by mutableStateOf<Map<String, LectureContent>>(emptyMap())
     internal val libraryContent get() = previews + content
     private val prefs by lazy { getSharedPreferences("server", MODE_PRIVATE) }
@@ -535,6 +685,7 @@ class MainActivity : ComponentActivity() {
         home = null
         homeFailed = false
         closeTopic()
+        paperAddOpen = false
         currentCourse = null
         selected = null
         content = savedContent()
