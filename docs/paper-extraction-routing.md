@@ -1,15 +1,15 @@
 # Paper extraction routing
 
-**Status:** [PR #21](https://github.com/deluxesande/rin/pull/21) implements rollout step 1 in code, with both text and OCR off by default. Deployment and real-upload monitoring remain pending. [Findings from the first implementation](#findings-from-the-first-implementation) below changed the plan in several places, marked **Updated**. Builds on [paper-ocr-pilot.md](paper-ocr-pilot.md).
+**Status:** [PR #21](https://github.com/deluxesande/rin/pull/21) merged the rollout step 1 code, with both text and OCR off by default. The merge does not establish deployment or real-upload monitoring. [Findings from the first implementation](#findings-from-the-first-implementation) below changed the plan in several places, marked **Updated**. Builds on [paper-ocr-pilot.md](paper-ocr-pilot.md).
 
 ## Problem
 
-`workers/paper.py` sends every PDF to Gemini inline. The pilot found two things:
+The default `workers/paper.py` input is a single inline PDF. The pilot observed two results:
 
-- On a scan, feeding Gemini OCR text corrupted marks silently (`2 + 3` became `5 + 5`, total 35 for a 30-mark paper); page images got all 13 right.
-- On a long digital PDF, text input found a question the inline path dropped. One run, so not yet a trend.
+- On one photo pair, OCR text yielded `5 + 5` instead of `2 + 3` (35 instead of 30 overall). Separate JPEG parts got all 13 marks right; the photos were not tested as one inline PDF.
+- On one digital PDF, the LiteParse-text output contained 13 questions and the inline-PDF output contained 12. With one call per condition, the cause is unknown.
 
-PR #21 originally put OCR first, exposing scans to the failure above. Its current implementation chooses the input per upload and reserves OCR for upstream errors.
+PR #21 originally proposed OCR first. The merged implementation chooses the input per upload and reserves OCR for upstream errors when explicitly enabled.
 
 ## Design
 
@@ -83,7 +83,7 @@ The model that misreads the marks must not also report the check, so the totals 
 ## Rollout
 
 1. **Implemented (PR #21).** Detector, marks check and the route columns with the text path off (`PAPER_TEXT_ENABLED=false`): route recorded, input unchanged. `python -m services.papers.routes` lists `detected | taken | marks` counts and failed-marks papers for comparison against real uploads.
-2. Enable the text path. Watch marks-check failure rate; above a few percent means the regex or two-column reading order is the problem. **Updated:** keep the code default off until step 1 has recorded real uploads. The first A/B (below) favours text, so enable it on staging first.
+2. Enable the text path. Watch marks-check failure rate; above a few percent means the regex or two-column reading order is the problem. **Updated:** keep the code default off until step 1 has recorded real uploads. The separate three-paper A/B below supports trying text on staging first, not changing the default.
 3. Keep the implemented OCR tier off until it has been evaluated on the scan set below and the licence has been checked.
 
 ## Findings from the first implementation
@@ -111,7 +111,7 @@ PR #21 reports passing detector, marks, routing and schema checks plus papers, e
 
 ## Open questions
 
-- Regex versus a stated-total schema field for the marks check. Answered in part: the regex needed three layout fixes on 3 real papers and a third are unavailable, so the schema field is recommended.
+- Regex versus a stated-total schema field for the marks check. Answered in part: the regex needed layout fixes, and the check was unavailable on one of the three A/B papers, so the schema field is recommended.
 - Born-digital papers with two columns or tables can scramble reading order in text extraction too; the pilot only tested a single-column report and phone photos. The marks check is the only guard until a column-heavy sample is measured.
 - Are `0.8` and `200` the right thresholds? Supported by the 17-PDF survey (a wide gap between digital and scan) but still unproven on mixed papers and on real uploads.
 - Collect 10+ papers before judging OCR: varied phones and lighting, skew, creases, low contrast, handwritten marks, a scan with an OCR layer, two-column layouts, tables, formulas and multi-page photo sets. Record the true question count, per-question marks and printed totals as ground truth.
