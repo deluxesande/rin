@@ -16,7 +16,7 @@ internal fun lectureStatusCopy(work: LectureWork, transcriptComplete: Boolean, c
     LectureWork.UploadFailed -> LectureStatusCopy("Couldn’t send recording", if (canRetry) {
         "Your recording is saved on this phone. Check your connection, then try again."
     } else {
-        "Your recording is saved on this phone. Check your account and available courses, then reopen this lecture to send it."
+        "Your recording is saved on this phone. Check your account and available courses, then use More actions to send it."
     })
     LectureWork.NotesFailed -> LectureStatusCopy("Couldn’t make notes", if (canRetry) {
         if (transcriptComplete) "Your recording is saved on this phone. Your transcript is available; try making the notes again."

@@ -22,10 +22,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
-private const val MAX_ITEMS = 8
+private const val MAX_ITEMS = 6
 private const val GROUP_CHARS = 220
-private const val ITEM_MS = 240
-private const val STAGGER_MS = 50L
+private const val ITEM_MS = 220
+private const val STAGGER_MS = 30L
 private val arrive = CubicBezierEasing(.23f, 1f, .32f, 1f)
 
 /**
@@ -33,11 +33,12 @@ private val arrive = CubicBezierEasing(.23f, 1f, .32f, 1f)
  * Joining the blocks with a space restores the original words, so nothing is added or dropped.
  */
 internal fun transcriptItems(text: String): List<String> {
-    val blocks = text.split(Regex("\\n\\s*\\n|\\n")).map(String::trim).filter(String::isNotEmpty).flatMap { paragraph ->
-        val sentences = Regex("[^.!?]+[.!?]+[\"”’)]*\\s*|[^.!?]+$").findAll(paragraph).map { it.value.trim() }.filter(String::isNotEmpty).toList()
+    // Split only on whitespace that follows a sentence end, so ellipses and stray punctuation stay in the text.
+    val sentenceGap = Regex("(?<=[.!?][\"”’)]{0,2})\\s+")
+    val blocks = text.split(Regex("\\n+")).map(String::trim).filter(String::isNotEmpty).flatMap { paragraph ->
         buildList {
             var group = ""
-            for (sentence in sentences.ifEmpty { listOf(paragraph) }) {
+            for (sentence in paragraph.split(sentenceGap).filter(String::isNotEmpty)) {
                 group = if (group.isEmpty()) sentence else if (group.length + sentence.length < GROUP_CHARS) "$group $sentence" else { add(group); sentence }
             }
             if (group.isNotEmpty()) add(group)
@@ -61,6 +62,7 @@ internal fun RevealedTranscript(text: String, key: Any?, played: Boolean, onPlay
             onPlayed()
             return@LaunchedEffect
         }
+        onPlayed() // Leaving mid-entrance must not replay it on return.
         coroutineScope {
             progress.forEachIndexed { index, item ->
                 launch {
@@ -69,7 +71,6 @@ internal fun RevealedTranscript(text: String, key: Any?, played: Boolean, onPlay
                 }
             }
         }
-        onPlayed()
     }
     SelectionContainer(modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
