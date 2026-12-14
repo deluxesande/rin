@@ -241,7 +241,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** A chosen PDF copied into the app's cache, with the ticket once the server has registered it. */
-    private class PendingPaper(val unit: String, val year: Int, val name: String, val file: File, var ticket: RinApi.UploadTicket? = null)
+    private class PendingPaper(val unit: String, val year: Int, val name: String, val file: File, var ticket: RinApi.UploadTicket? = null) {
+        var ticketAt = 0L
+        var lastStage: PaperProblem? = null
+    }
 
     internal var paperAddOpen by mutableStateOf(false)
         private set
@@ -282,6 +285,8 @@ class MainActivity : ComponentActivity() {
     internal fun startPaperUpload(unit: String, year: Int, uri: android.net.Uri) {
         val client = api ?: return
         if (paperAdd is PaperAdd.Sending) return
+        // The picker's result can arrive after the process was recreated, when the remembered course is gone.
+        if (unit.isBlank()) { backToPaperForm(); message = "Choose the course again, then pick the file."; return }
         val name = displayName(uri)
         paperAdd = PaperAdd.Sending(unit, name, null)
         jobs.launch {
@@ -314,8 +319,15 @@ class MainActivity : ComponentActivity() {
         var stage = PaperProblem.Register
         try {
             withContext(Dispatchers.IO) {
-                // A registered paper keeps its ticket, so retrying an upload doesn't create a second paper.
-                val ticket = pending.ticket ?: client.createPaper(pending.unit, pending.year, pending.name).also { pending.ticket = it }
+                // A registered paper keeps its ticket, so a quick retry doesn't create a second paper. The signed form
+                // lasts 30 minutes, so an old ticket is replaced; the earlier paper then stays "Upload didn't finish".
+                if (pending.ticket != null && !ticketUsable(android.os.SystemClock.elapsedRealtime() - pending.ticketAt)) pending.ticket = null
+                // Shortcut: if registering succeeded but its response was lost, a retry registers again and the course gets a duplicate.
+                if (pending.ticket == null && pending.lastStage == PaperProblem.Register) android.util.Log.w("RinPapers", "Retrying registration; a duplicate paper is possible if the first response was lost")
+                val ticket = pending.ticket ?: client.createPaper(pending.unit, pending.year, pending.name).also {
+                    pending.ticket = it
+                    pending.ticketAt = android.os.SystemClock.elapsedRealtime()
+                }
                 stage = PaperProblem.Upload
                 client.uploadPaper(ticket, pending.file) { sent ->
                     jobs.launch { (paperAdd as? PaperAdd.Sending)?.let { paperAdd = it.copy(fraction = displayedUploadFraction(sent)) } }
@@ -329,6 +341,7 @@ class MainActivity : ComponentActivity() {
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
+            pending.lastStage = stage
             paperAdd = PaperAdd.Failed(pending.unit, pending.name, stage)
         }
     }

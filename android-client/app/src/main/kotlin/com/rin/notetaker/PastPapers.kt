@@ -32,7 +32,8 @@ internal class HomeData(val units: List<UnitRevision>, val loadedAt: Long, val p
     val topics get() = units.flatMap { it.topics }
 
     private companion object {
-        val WORKING_PAPER = setOf("uploading", "queued", "processing")
+        // "uploading" is not work: an upload that never got confirmed stays there for a day, so it is shown as unfinished instead.
+        val WORKING_PAPER = setOf("queued", "processing")
     }
 }
 
@@ -140,3 +141,10 @@ internal fun papersByYear(units: List<UnitRevision>, unitId: String?): List<Pair
 /** Topics of the chosen courses (all when [unitId] is null), ranked as on Home. */
 internal fun topicsFor(units: List<UnitRevision>, unitId: String?, limit: Int = 100): List<RankedTopic> =
     rankTopics(units.filter { unitId == null || it.unitId == unitId }, limit)
+
+/** A signed upload form lasts 30 minutes; reuse a ticket only while it is comfortably inside that. */
+internal fun ticketUsable(ageMs: Long): Boolean = ageMs in 0 until 25 * 60_000L
+
+/** How long and how often Papers looks again while a paper is being read. */
+internal const val PAPER_POLL_MS = 15_000L
+internal const val PAPER_POLL_LIMIT_MS = 10 * 60_000L

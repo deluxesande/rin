@@ -44,6 +44,9 @@ class PastPapersTest {
         assertEquals(2, data.papersDone)
         assertEquals(2, data.papersWorking)
         assertEquals(5, data.papersTotal)
+        // Abandoned uploads are not work: they must not keep Home or the poll busy.
+        val stuck = HomeData(listOf(UnitRevision("A", emptyList(), listOf(paper("uploading"), paper("done")))), 0L, partial = false)
+        assertEquals(0, stuck.papersWorking)
         assertEquals(12, data.questions)
     }
 
@@ -81,7 +84,10 @@ class PastPapersTest {
         assertEquals(PaperState.Ready, paperState("done"))
         assertEquals(PaperState.Reading, paperState("processing"))
         assertEquals(PaperState.Failed, paperState("failed"))
-        for (waiting in listOf("uploading", "queued", "", "unexpected")) assertEquals(PaperState.Waiting, paperState(waiting))
+        assertEquals(PaperState.Waiting, paperState("queued"))
+        // An upload that was never confirmed is unfinished, not work in progress.
+        for (unfinished in listOf("uploading", "")) assertEquals(PaperState.Unfinished, paperState(unfinished))
+        assertEquals(PaperState.Waiting, paperState("unexpected"))
         assertEquals("Couldn’t read", PaperState.Failed.label)
     }
 
@@ -137,5 +143,18 @@ class PastPapersTest {
         assertEquals("cloudError", paperFailureCopy(PaperProblem.Upload).icon)
         assertTrue(paperFailureCopy(PaperProblem.Upload).detail.contains("unchanged"))
         assertTrue(paperFailureCopy(PaperProblem.TooLarge).detail.contains("20 MB"))
+    }
+
+    @Test fun `a signed upload ticket is reused only while it is fresh`() {
+        assertTrue(ticketUsable(0))
+        assertTrue(ticketUsable(24 * 60_000L))
+        assertFalse(ticketUsable(25 * 60_000L))
+        assertFalse(ticketUsable(31 * 60_000L))
+        assertFalse(ticketUsable(-1))
+    }
+
+    @Test fun `polling is slow and bounded`() {
+        assertTrue(PAPER_POLL_MS >= 15_000L)
+        assertEquals(10 * 60_000L, PAPER_POLL_LIMIT_MS)
     }
 }

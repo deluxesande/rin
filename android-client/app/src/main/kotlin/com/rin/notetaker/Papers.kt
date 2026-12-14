@@ -68,8 +68,9 @@ internal fun PapersView(app: MainActivity, onSettings: () -> Unit) {
     val reading = (data?.papersWorking ?: 0) > 0
     // While a paper is being read, look again every few seconds; this stops when none is left or the tab is left.
     LaunchedEffect(reading) {
-        // Re-read the latest data each pass, so the loop ends as soon as nothing is left to read.
-        while ((app.home?.papersWorking ?: 0) > 0) { delay(5000); app.loadHome(force = true) }
+        // Look again every 15 s while a paper is being read, re-reading the latest data each pass, and give up after 10 minutes.
+        val until = android.os.SystemClock.elapsedRealtime() + PAPER_POLL_LIMIT_MS
+        while ((app.home?.papersWorking ?: 0) > 0 && android.os.SystemClock.elapsedRealtime() < until) { delay(PAPER_POLL_MS); app.loadHome(force = true) }
     }
     val courses = paperCourses(app)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -94,7 +95,7 @@ internal fun PapersView(app: MainActivity, onSettings: () -> Unit) {
                 RinSegments(papersSegments, segment, { segment = it })
                 if (data.partial) Text("Some courses didn’t load, so this may be incomplete.", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (segment == 0) TopicList(app, data, filter, courses.size > 1) else PaperList(data, filter, courses.size > 1)
+                if (segment == 0) TopicList(app, data, filter, courses.size > 1) else PaperList(app, data, filter, courses.size > 1)
             }
         }
         Spacer(Modifier.height(NAV_CLEARANCE))
@@ -149,7 +150,7 @@ private fun TopicList(app: MainActivity, data: HomeData, filter: String?, showCo
 }
 
 @Composable
-private fun PaperList(data: HomeData, filter: String?, showCourse: Boolean) {
+private fun PaperList(app: MainActivity, data: HomeData, filter: String?, showCourse: Boolean) {
     val colors = MaterialTheme.colorScheme
     val years = remember(data, filter) { papersByYear(data.units, filter) }
     if (years.isEmpty()) {
@@ -161,7 +162,7 @@ private fun PaperList(data: HomeData, filter: String?, showCourse: Boolean) {
             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
         rows.forEachIndexed { index, entry ->
             if (index > 0) HorizontalDivider(color = colors.outlineVariant)
-            PaperRow(entry.paper, entry.unitId.takeIf { showCourse })
+            PaperRow(entry.paper, entry.unitId.takeIf { showCourse }, app::openAddPaper)
         }
     }
 }
@@ -190,7 +191,7 @@ internal fun TopicRow(item: RankedTopic, showCourse: Boolean, onOpen: () -> Unit
  * (extraction reports no stage); a failed one keeps its glyph tinted as an error. Ready papers say nothing extra.
  */
 @Composable
-internal fun PaperRow(paper: PaperRow, course: String?) {
+internal fun PaperRow(paper: PaperRow, course: String?, onAddAgain: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val state = paperState(paper.status)
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 10.dp).semantics(mergeDescendants = true) {},
@@ -206,6 +207,8 @@ internal fun PaperRow(paper: PaperRow, course: String?) {
                 if (state != PaperState.Ready) Text(state.label, style = MaterialTheme.typography.labelMedium, color = if (state == PaperState.Failed) colors.error else colors.onSurfaceVariant)
             }
         }
+        // An upload that never finished can only be started again; that is the one action on its row.
+        if (state == PaperState.Unfinished) RinButton("Add again", onAddAgain, kind = RinButtonKind.Text)
     }
 }
 

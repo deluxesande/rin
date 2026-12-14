@@ -118,17 +118,20 @@ internal fun FolderPapers(app: MainActivity, folder: Course) {
         else Column {
             revision.papers.forEachIndexed { index, paper ->
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
-                PaperRow(paper, null)
+                PaperRow(paper, null, app::openAddPaper)
             }
         }
     }
 }
 
-internal enum class PaperState(val label: String) { Ready("Ready"), Reading("Reading"), Waiting("Waiting"), Failed("Couldn’t read") }
+internal enum class PaperState(val label: String) {
+    Ready("Ready"), Reading("Reading"), Waiting("Waiting"), Failed("Couldn’t read"), Unfinished("Upload didn’t finish")
+}
 
 internal fun paperState(status: String): PaperState = when (status) {
     "done" -> PaperState.Ready
     "processing" -> PaperState.Reading
     "failed" -> PaperState.Failed
+    "uploading", "" -> PaperState.Unfinished
     else -> PaperState.Waiting
 }
