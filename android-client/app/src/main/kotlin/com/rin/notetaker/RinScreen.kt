@@ -127,7 +127,11 @@ internal fun RinScreen(app: MainActivity) {
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var papersPage by rememberSaveable(app.account?.id) { mutableStateOf(PapersPage.Overview) }
         var papersCourse by rememberSaveable(app.account?.id) { mutableStateOf<String?>(null) }
+        var papersFolderId by rememberSaveable(app.account?.id) { mutableStateOf<String?>(null) }
         val papersListOpen = tab == NAV_PAPERS && papersPage != PapersPage.Overview
+        val activePaperFolder = if (papersListOpen && papersPage == PapersPage.PastPapers && papersCourse == null) {
+            app.account?.courses.orEmpty().firstOrNull { it.id != INBOX && it.id == papersFolderId }
+        } else null
         var activityDay by rememberSaveable { mutableStateOf<Long?>(null) }
         var activityYear by rememberSaveable { mutableStateOf<Int?>(null) }
         val openActivity = { tab = NAV_ACTIVITY; activityDay = null; activityYear = null }
@@ -151,7 +155,8 @@ internal fun RinScreen(app: MainActivity) {
                 app.paperAddOpen -> app.closeAddPaper()
                 app.settingsOpen -> app.settingsOpen = false
                 app.currentCourse != null -> app.currentCourse = null
-                papersListOpen -> papersPage = PapersPage.Overview
+                activePaperFolder != null -> papersFolderId = null
+                papersListOpen -> { papersPage = PapersPage.Overview; papersFolderId = null }
                 tab != NAV_HOME -> tab = NAV_HOME
             }
         }
@@ -173,6 +178,7 @@ internal fun RinScreen(app: MainActivity) {
                     app.settingsOpen -> "Settings"
                     app.openTopic != null -> "Topic"
                     app.openPaper != null -> "Paper questions"
+                    activePaperFolder != null -> activePaperFolder.name
                     papersListOpen -> papersPage.title
                     else -> app.currentCourse?.name.orEmpty()
                 }, if (subpage && recording == null) back else null) {
@@ -205,6 +211,7 @@ internal fun RinScreen(app: MainActivity) {
                     app.closePaper()
                     app.closeAddPaper()
                     papersPage = PapersPage.Overview
+                    papersFolderId = null
                     tab = destination
                 }
             },
@@ -228,8 +235,11 @@ internal fun RinScreen(app: MainActivity) {
                             app.openPaper != null -> PaperQuestionsView(app)
                             else -> when (tab) {
                                 NAV_HOME -> HomeView(app, openActivity, openSettings)
-                                NAV_PAPERS -> key(papersPage) {
-                                    PapersView(app, papersPage, papersCourse, { papersCourse = it }, { papersPage = it }, openSettings)
+                                NAV_PAPERS -> key(papersPage, activePaperFolder?.id) {
+                                    PapersView(app, papersPage, papersCourse, activePaperFolder,
+                                        { papersCourse = it; papersFolderId = null },
+                                        { papersPage = it; papersFolderId = null },
+                                        { papersFolderId = it }, openSettings)
                                 }
                                 NAV_ACTIVITY -> ActivityScreen(app, activityDay, activityYear, { activityDay = it }) {
                                     activityYear = it

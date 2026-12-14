@@ -38,6 +38,13 @@ class PastPapersTest {
         assertEquals("b", papersPageContent(units, PapersPage.Overview, null).papers.first().paper.id)
     }
 
+    @Test fun `paper count handles missing, singular and plural counts`() {
+        assertEquals("Paper count unavailable", paperCount(null))
+        assertEquals("0 papers", paperCount(emptyList()))
+        assertEquals("1 paper", paperCount(listOf(paper())))
+        assertEquals("2 papers", paperCount(listOf(paper(), paper("failed"))))
+    }
+
     @Test fun `reason line uses only real counts`() {
         assertEquals("in 4 of 5 papers · 2 lecturer hints", revisionReason(RankedTopic(topic("t", "U", .8, 4, hints = 2), 5)))
         assertEquals("in 1 of 1 paper · 1 lecturer hint", revisionReason(RankedTopic(topic("t", "U", .8, 1, hints = 1), 1)))

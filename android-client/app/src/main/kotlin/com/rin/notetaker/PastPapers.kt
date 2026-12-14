@@ -150,6 +150,12 @@ internal fun papersPageContent(units: List<UnitRevision>, page: PapersPage, cour
     return PapersPageContent(topics, papers)
 }
 
+internal fun paperCount(papers: List<PaperRow>?): String = when (papers?.size) {
+    null -> "Paper count unavailable"
+    1 -> "1 paper"
+    else -> "${papers.size} papers"
+}
+
 /** Papers of the chosen courses (all when [unitId] is null), grouped by year, newest year first. */
 internal fun papersByYear(units: List<UnitRevision>, unitId: String?): List<Pair<Int, List<PaperEntry>>> = units
     .filter { unitId == null || it.unitId == unitId }

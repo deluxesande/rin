@@ -1,6 +1,7 @@
 package com.rin.notetaker
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -58,8 +59,16 @@ import java.time.LocalDate
 private fun paperCourses(app: MainActivity): List<Course> = app.account?.courses.orEmpty().filter { it.id != INBOX }
 
 @Composable
-internal fun PapersView(app: MainActivity, page: PapersPage, courseId: String?, onCourse: (String?) -> Unit,
-                        onPage: (PapersPage) -> Unit, onSettings: () -> Unit) {
+internal fun PapersView(
+    app: MainActivity,
+    page: PapersPage,
+    courseId: String?,
+    activeFolder: Course?,
+    onCourse: (String?) -> Unit,
+    onPage: (PapersPage) -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onSettings: () -> Unit,
+) {
     LaunchedEffect(app.account?.id) { app.loadHome() }
     val courses = paperCourses(app)
     val filter = courseId?.takeIf { id -> courses.any { it.id == id } }
@@ -88,10 +97,10 @@ internal fun PapersView(app: MainActivity, page: PapersPage, courseId: String?, 
                 RinButton("Add a paper", app::openAddPaper, kind = RinButtonKind.Soft)
             }
             else -> {
-                if (courses.size > 1) CourseChips(courses, filter, onCourse)
+                if (courses.size > 1 && activeFolder == null) CourseChips(courses, filter, onCourse)
                 if (data.partial) Text("Some courses didn’t load, so this may be incomplete.", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (filter != null && data.units.none { it.unitId == filter }) {
+                if (page != PapersPage.PastPapers && filter != null && data.units.none { it.unitId == filter }) {
                     PapersNote(null, "This course didn’t load.") { RinButton("Try again", { app.loadHome(force = true) }, kind = RinButtonKind.Text) }
                 } else {
                     val showCourse = filter == null && courses.size > 1
@@ -100,9 +109,11 @@ internal fun PapersView(app: MainActivity, page: PapersPage, courseId: String?, 
                         if (page == PapersPage.Overview) PapersPreviewHeading(PapersPage.Topics, onPage)
                         TopicList(app, visible.topics, showCourse)
                     }
-                    if (page != PapersPage.Topics) {
-                        if (page == PapersPage.Overview) PapersPreviewHeading(PapersPage.PastPapers, onPage)
-                        PaperList(app, visible.papers, showCourse, showRetry = page == PapersPage.PastPapers)
+                    if (page == PapersPage.Overview) {
+                        PapersPreviewHeading(PapersPage.PastPapers, onPage)
+                        PaperList(app, visible.papers, showCourse, showRetry = false)
+                    } else if (page == PapersPage.PastPapers) {
+                        PastPapersBrowser(app, courses, data, activeFolder, filter, onOpenFolder)
                     }
                 }
             }
@@ -176,6 +187,92 @@ internal fun Modifier.folderPressScale(source: MutableInteractionSource): Modifi
 }
 
 @Composable
+private fun Modifier.paperArrival(index: Int): Modifier {
+    val reduced = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
+    val progress = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(reduced) {
+        if (reduced) progress.snapTo(1f)
+        else progress.animateTo(1f, tween(220, delayMillis = index.coerceAtMost(5) * 45))
+    }
+    return graphicsLayer { alpha = progress.value; translationY = 8.dp.toPx() * (1f - progress.value) }
+}
+
+@Composable
+private fun PastPapersBrowser(
+    app: MainActivity,
+    courses: List<Course>,
+    data: HomeData,
+    activeFolder: Course?,
+    filter: String?,
+    onOpenFolder: (String) -> Unit,
+) {
+    val selectedCourse = activeFolder ?: filter?.let { id -> courses.firstOrNull { it.id == id } }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (activeFolder != null) {
+                Text(activeFolder.id, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text(selectedCourse?.name ?: "Folders", Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium)
+            }
+            RinViewToggle(app.papersListView, app::setPapersLayout)
+        }
+        if (selectedCourse == null) PaperFolders(app, courses, data) { onOpenFolder(it.id) }
+        else FolderPaperList(app, data, selectedCourse.id)
+    }
+}
+
+@Composable
+private fun PaperFolders(app: MainActivity, courses: List<Course>, data: HomeData, onOpen: (Course) -> Unit) {
+    val units = remember(data) { data.units.associateBy { it.unitId } }
+    if (app.papersListView) courses.forEach { course ->
+        val papers = units[course.id]?.papers
+        RinListRow("folder", course.name, paperCount(papers)) { onOpen(course) }
+    } else PaperGrid(courses) { course, cell ->
+        val papers = units[course.id]?.papers
+        val top = papers?.firstOrNull()
+        FolderCard(course.name, paperCount(papers), cell, app.folderTint(course), hasPages = top != null,
+            pressScale = true, open = { onOpen(course) }) { page ->
+            if (top != null) ExamPage(top, page, compact = true)
+        }
+    }
+}
+
+@Composable
+private fun <T> PaperGrid(items: List<T>, content: @Composable (T, Modifier) -> Unit) {
+    items.chunked(2).forEachIndexed { rowIndex, row ->
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            row.forEachIndexed { column, item -> content(item, Modifier.weight(1f).paperArrival(rowIndex * 2 + column)) }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun FolderPaperList(app: MainActivity, data: HomeData, unit: String) {
+    val papers = remember(data, unit) { papersByYear(data.units, unit).flatMap { it.second } }
+    if (papers.isEmpty()) {
+        if (data.units.none { it.unitId == unit }) {
+            PapersNote(null, "This course’s papers didn’t load.") {
+                RinButton("Try again", { app.loadHome(force = true) }, kind = RinButtonKind.Text)
+            }
+        } else {
+            PapersNote(null, "No past papers yet. Use Add paper to send one.")
+        }
+        return
+    }
+    if (app.papersListView) {
+        PaperList(app, papers, showCourse = false, showRetry = true)
+    } else PaperGrid(papers) { entry, cell ->
+        Column(cell) {
+            ExamPage(entry.paper, Modifier.fillMaxWidth().paperQuestionsLink(entry.paper, app))
+            PaperRetryButton(entry.paper, app)
+        }
+    }
+}
+
+@Composable
 private fun PaperList(app: MainActivity, papers: List<PaperEntry>, showCourse: Boolean, showRetry: Boolean) {
     if (papers.isEmpty()) {
         PapersNote(null, "No past papers yet. Use Add paper to send one.")
@@ -192,6 +289,21 @@ private fun PaperList(app: MainActivity, papers: List<PaperEntry>, showCourse: B
 private fun Modifier.paperQuestionsLink(paper: PaperRow, app: MainActivity): Modifier =
     if (paperState(paper.status) == PaperState.Ready) clickable(role = Role.Button, onClickLabel = "Open paper questions") { app.showPaper(paper) }
     else this
+
+@Composable
+private fun ExamPage(paper: PaperRow, modifier: Modifier, compact: Boolean = false) {
+    val state = paperState(paper.status)
+    val caption = listOfNotNull(paper.year.takeIf { it > 0 }?.toString(), state.label.takeUnless { state == PaperState.Ready }).joinToString(" · ")
+    PaperPreview(paper.title.ifBlank { "Past paper" }, paper.preview.takeIf { state == PaperState.Ready }.orEmpty(), caption,
+        if (compact) modifier else modifier.heightIn(min = 152.dp), compact = compact, plain = true) {
+        if (state == PaperState.Reading || paper.status == "queued") {
+            ProcessingOrb(orbMotion(null, null), rinDark(), Modifier.size(24.dp), radiusDp = 5f)
+        } else {
+            val failed = state == PaperState.Failed || state == PaperState.Unfinished
+            Glyph(if (failed) "documentError" else "paper", tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
+        }
+    }
+}
 
 /** A topic: a quiet tile, its name, and a plain reason line. Opens that topic's questions. */
 @Composable
