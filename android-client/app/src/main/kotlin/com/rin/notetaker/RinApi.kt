@@ -134,6 +134,21 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun topicDetail(id: String): TopicDetail = parseTopicDetail(JSONObject(get("/topics/${UUID.fromString(id)}?limit=100")))
 
+    fun paperQuestions(id: String): List<TopicQuestion> {
+        val paperId = UUID.fromString(id).toString()
+        return buildList {
+            for (offset in 0..500 step 100) {
+                val body = JSONObject(get("/papers/$paperId/questions?limit=100&offset=$offset"))
+                require(body.getString("id") == paperId)
+                val page = parseQuestions(body.getJSONArray("questions"), paperId)
+                addAll(page)
+                if (page.size < 100) break
+            }
+        }
+    }
+
+    fun paperJobStatus(jobId: String): String = JSONObject(get("/jobs/${UUID.fromString(jobId)}")).getString("status")
+
     private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
     private fun token(): String {

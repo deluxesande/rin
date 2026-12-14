@@ -50,14 +50,14 @@ internal fun parsePapers(rows: JSONArray): List<PaperRow> = List(rows.length()) 
     PaperRow(row.getString("id"), row.optInt("year"), row.text("title"), row.text("status"), row.text("preview").take(280))
 }
 
-internal fun parseTopicDetail(body: JSONObject): TopicDetail {
-    val rows = body.optJSONArray("questions") ?: JSONArray()
-    // Question text comes from uploaded PDFs, so it is only ever shown as plain text.
-    val questions = List(rows.length()) { i ->
-        val row = rows.getJSONObject(i)
-        TopicQuestion(row.getString("id"), row.optInt("year"), row.text("number"), row.optInt("marks"), row.text("question_type"), row.text("content"))
-    }
-    return TopicDetail(body.text("name"), body.text("unit_id"), body.text("description"), questions)
+internal fun parseTopicDetail(body: JSONObject): TopicDetail = TopicDetail(
+    body.text("name"), body.text("unit_id"), body.text("description"), parseQuestions(body.optJSONArray("questions") ?: JSONArray()),
+)
+
+internal fun parseQuestions(rows: JSONArray, paperId: String? = null): List<TopicQuestion> = List(rows.length()) { i ->
+    val row = rows.getJSONObject(i)
+    require(paperId == null || row.getString("paper_id") == paperId)
+    TopicQuestion(row.getString("id"), row.optInt("year"), row.text("number"), row.optInt("marks"), row.text("question_type"), row.text("content"))
 }
 
 /** The best topics across every course: score first, then how many papers asked it, then name. */

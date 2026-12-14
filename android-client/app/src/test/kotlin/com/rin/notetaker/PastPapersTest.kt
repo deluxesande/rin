@@ -61,6 +61,12 @@ class PastPapersTest {
         assertEquals("2023 · Q2b · 5 marks", questionLabel(TopicQuestion("q", 2023, "2b", 5, "short", "x")))
     }
 
+    @Test fun `paper questions reject a question from a different paper`() {
+        val questions = JSONArray("""[{"id":"q1","paper_id":"p1","number":"2b","content":"Explain."}]""")
+        assertEquals("2b", parseQuestions(questions, "p1").single().number)
+        assertThrows(IllegalArgumentException::class.java) { parseQuestions(questions, "p2") }
+    }
+
     @Test fun `week and month stats come from real recordings`() {
         val zone = ZoneId.of("UTC")
         val today = LocalDate.of(2026, 12, 16) // a Wednesday

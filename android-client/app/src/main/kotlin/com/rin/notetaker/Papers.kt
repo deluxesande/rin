@@ -65,7 +65,7 @@ private fun paperCourses(app: MainActivity): List<Course> = app.account?.courses
 
 /**
  * Papers, led by topics. Topics (ranked, across every course folder) and Papers (by year, with state) are two segments;
- * the course chips are a filter on both, not a switch. A row opens a topic's questions; papers themselves are read-only
+ * the course chips filter both. Ready rows open either a topic's questions or one paper's questions.
  * until the server can return a paper's questions.
  */
 @Composable
@@ -231,14 +231,17 @@ private fun PaperList(app: MainActivity, data: HomeData, unit: String) {
     }
     if (app.papersListView) papers.forEachIndexed { index, paper ->
         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        PaperRow(paper, paper.year.takeIf { it > 0 }?.toString(), app::openAddPaper)
+        PaperRow(paper, paper.year.takeIf { it > 0 }?.toString(), app)
     } else PaperGrid(papers) { paper, cell ->
         Column(cell) {
-            ExamPage(paper, Modifier.fillMaxWidth())
-            if (paperState(paper.status) == PaperState.Unfinished) RinButton("Add again", app::openAddPaper, kind = RinButtonKind.Text)
+            ExamPage(paper, Modifier.fillMaxWidth().paperQuestionsLink(paper, app))
         }
     }
 }
+
+private fun Modifier.paperQuestionsLink(paper: PaperRow, app: MainActivity): Modifier =
+    if (paperState(paper.status) == PaperState.Ready) clickable(role = Role.Button, onClickLabel = "Open paper questions") { app.showPaper(paper) }
+    else this
 
 @Composable
 private fun ExamPage(paper: PaperRow, modifier: Modifier, compact: Boolean = false) {
@@ -279,10 +282,10 @@ internal fun TopicRow(item: RankedTopic, showCourse: Boolean, onOpen: () -> Unit
  * (extraction reports no stage); a failed one keeps its glyph tinted as an error. Ready papers say nothing extra.
  */
 @Composable
-internal fun PaperRow(paper: PaperRow, course: String?, onAddAgain: () -> Unit) {
+internal fun PaperRow(paper: PaperRow, course: String?, app: MainActivity) {
     val colors = MaterialTheme.colorScheme
     val state = paperState(paper.status)
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 10.dp).semantics(mergeDescendants = true) {},
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).paperQuestionsLink(paper, app).padding(vertical = 10.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         if (state == PaperState.Reading) RowTile("paper") { ProcessingOrb(orbMotion(null, null), rinDark(), Modifier.size(CardMark), radiusDp = 7f) }
         else RowTile(if (state == PaperState.Failed) "documentError" else "paper") {
@@ -295,8 +298,6 @@ internal fun PaperRow(paper: PaperRow, course: String?, onAddAgain: () -> Unit) 
                 if (state != PaperState.Ready) Text(state.label, style = MaterialTheme.typography.labelMedium, color = if (state == PaperState.Failed) colors.error else colors.onSurfaceVariant)
             }
         }
-        // An upload that never finished can only be started again; that is the one action on its row.
-        if (state == PaperState.Unfinished) RinButton("Add again", onAddAgain, kind = RinButtonKind.Text)
     }
 }
 
@@ -323,8 +324,11 @@ internal fun AddPaperView(app: MainActivity) {
             is MainActivity.PaperAdd.Sent -> Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Glyph("check", tint = colors.onSurface, size = 32.dp)
                 Text("Sent to ${state.unit}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                Text("Rin is reading it now. It shows up in Papers, and its topics appear once it’s ready.", style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                var failed by remember(state) { mutableStateOf(false) }
+                LaunchedEffect(state) { failed = app.followPaper(state) == "failed" }
+                Text(if (failed) "Rin couldn’t read this file. Find the paper in Papers to try again."
+                    else "Rin is reading it now. You can leave and open its questions from Papers later.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
                 RinButton("Done", app::closeAddPaper)
             }

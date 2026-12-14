@@ -118,7 +118,7 @@ internal fun FolderPapers(app: MainActivity, folder: Course) {
         else Column {
             revision.papers.forEachIndexed { index, paper ->
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
-                PaperRow(paper, null, app::openAddPaper)
+                PaperRow(paper, null, app)
             }
         }
     }

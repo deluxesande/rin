@@ -231,12 +231,43 @@ class MainActivity : ComponentActivity() {
 
     internal fun closeTopic() { openTopic = null; topicDetail = null; topicFailed = false }
 
+    internal var openPaper by mutableStateOf<PaperRow?>(null)
+        private set
+    internal var paperQuestions by mutableStateOf<List<TopicQuestion>?>(null)
+        private set
+    internal var paperQuestionsFailed by mutableStateOf(false)
+        private set
+    private var paperQuestionsRequest: Job? = null
+
+    internal fun showPaper(paper: PaperRow) {
+        val client = api ?: return
+        if (paperState(paper.status) != PaperState.Ready) return
+        closePaper()
+        openPaper = paper
+        paperQuestionsRequest = jobs.launch {
+            try {
+                paperQuestions = withContext(Dispatchers.IO) { client.paperQuestions(paper.id) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                paperQuestionsFailed = true
+            }
+        }
+    }
+
+    internal fun closePaper() {
+        paperQuestionsRequest?.cancel()
+        openPaper = null
+        paperQuestions = null
+        paperQuestionsFailed = false
+    }
+
     // ---- Adding a past paper ----
 
     internal sealed interface PaperAdd {
         data object Form : PaperAdd
         data class Sending(val unit: String, val name: String, val fraction: Float?) : PaperAdd
-        data class Sent(val unit: String, val name: String) : PaperAdd
+        data class Sent(val unit: String, val name: String, val paper: PaperRow, val jobId: String, val follow: Boolean) : PaperAdd
         data class Failed(val unit: String, val name: String, val problem: PaperProblem) : PaperAdd
     }
 
@@ -251,6 +282,7 @@ class MainActivity : ComponentActivity() {
     internal var paperAdd by mutableStateOf<PaperAdd>(PaperAdd.Form)
         private set
     private var pendingPaper: PendingPaper? = null
+    private var followPaperUpload = false
     private var pendingUnit = ""
     private var pendingYear = 0
 
@@ -267,6 +299,7 @@ class MainActivity : ComponentActivity() {
     /** Closing never cancels an upload in progress; the result still arrives as a message. */
     internal fun closeAddPaper() {
         paperAddOpen = false
+        followPaperUpload = false
         if (paperAdd !is PaperAdd.Sending) { paperAdd = PaperAdd.Form; discardPending() }
     }
 
@@ -288,6 +321,7 @@ class MainActivity : ComponentActivity() {
         // The picker's result can arrive after the process was recreated, when the remembered course is gone.
         if (unit.isBlank()) { backToPaperForm(); message = "Choose the course again, then pick the file."; return }
         val name = displayName(uri)
+        followPaperUpload = paperAddOpen
         paperAdd = PaperAdd.Sending(unit, name, null)
         jobs.launch {
             discardPending()
@@ -335,7 +369,9 @@ class MainActivity : ComponentActivity() {
                 client.confirmUploaded(ticket.jobId)
             }
             discardPending()
-            paperAdd = PaperAdd.Sent(pending.unit, pending.name)
+            val ticket = checkNotNull(pending.ticket)
+            paperAdd = PaperAdd.Sent(pending.unit, pending.name, PaperRow(ticket.paperId, pending.year, pending.name, "done"),
+                ticket.jobId, followPaperUpload)
             showToast(ToastKind.Success)
             loadHome(force = true)
         } catch (error: CancellationException) {
@@ -344,6 +380,30 @@ class MainActivity : ComponentActivity() {
             pending.lastStage = stage
             paperAdd = PaperAdd.Failed(pending.unit, pending.name, stage)
         }
+    }
+
+    internal suspend fun followPaper(sent: PaperAdd.Sent): String? {
+        val client = api ?: return null
+        if (!sent.follow) return null
+        val until = android.os.SystemClock.elapsedRealtime() + PAPER_POLL_LIMIT_MS
+        while (paperAddOpen && paperAdd === sent && android.os.SystemClock.elapsedRealtime() < until) {
+            val status = try {
+                withContext(Dispatchers.IO) { client.paperJobStatus(sent.jobId) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+            if (status == "done" && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                paperAddOpen && paperAdd === sent && api === client) {
+                closeAddPaper()
+                showPaper(sent.paper)
+                return status
+            }
+            if (status == "failed") { loadHome(force = true); return status }
+            delay(PAPER_POLL_MS)
+        }
+        return null
     }
 
     private fun displayName(uri: android.net.Uri): String = runCatching {
@@ -707,7 +767,8 @@ class MainActivity : ComponentActivity() {
         home = null
         homeFailed = false
         closeTopic()
-        paperAddOpen = false
+        closePaper()
+        closeAddPaper()
         currentCourse = null
         selected = null
         content = savedContent()

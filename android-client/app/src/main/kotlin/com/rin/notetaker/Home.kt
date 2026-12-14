@@ -266,19 +266,32 @@ private fun StatBlock(app: MainActivity, lectures: List<Lecture>, zone: ZoneId, 
 /** Questions for one topic, newest year first as the server returns them. Plain text only: it comes from uploaded PDFs. */
 @Composable
 internal fun TopicQuestionsView(app: MainActivity) {
-    val colors = MaterialTheme.colorScheme
     val ranked = app.openTopic ?: return
-    val detail = app.topicDetail
+    QuestionsView(ranked.topic.name, "${ranked.topic.unitId} · ${revisionReason(ranked)}", app.topicDetail?.questions,
+        app.topicFailed, "No questions for this topic yet.") { app.showTopic(ranked) }
+}
+
+@Composable
+internal fun PaperQuestionsView(app: MainActivity) {
+    val paper = app.openPaper ?: return
+    QuestionsView(paper.title.ifBlank { "Past paper" }, paper.year.takeIf { it > 0 }?.toString().orEmpty(),
+        app.paperQuestions, app.paperQuestionsFailed, "No questions were extracted for this paper.") { app.showPaper(paper) }
+}
+
+@Composable
+private fun QuestionsView(title: String, subtitle: String, questions: List<TopicQuestion>?, failed: Boolean,
+                          empty: String, onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(ranked.topic.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        Text("${ranked.topic.unitId} · ${revisionReason(ranked)}", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         when {
-            app.topicFailed -> GuideCard("Couldn’t load the questions", "Check your connection and try again.") {
-                RinButton("Try again", { app.showTopic(ranked) }, kind = RinButtonKind.Text)
+            failed -> GuideCard("Couldn’t load the questions", "Check your connection and try again.") {
+                RinButton("Try again", onRetry, kind = RinButtonKind.Text)
             }
-            detail == null -> Text("Loading questions…", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            detail.questions.isEmpty() -> Text("No questions for this topic yet.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            else -> detail.questions.forEach { question ->
+            questions == null -> Text("Loading questions…", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            questions.isEmpty() -> Text(empty, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            else -> questions.forEach { question ->
                 Card {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(questionLabel(question), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primary)
