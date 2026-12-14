@@ -13,6 +13,7 @@ MAX_SEGMENT_SECONDS = 30 * 60  # Decoded audio cap; normal uploads are 5-10 minu
 MAX_SEGMENTS = 500
 
 PAPER_SUFFIXES = {".pdf"}
+MAX_PAPER_QUESTIONS = 500  # checked after Gemini answers: a bound in the schema it sees is rejected
 MAX_PAPER_BYTES = 20 * 1024 * 1024  # a scanned 10 page paper is a few MB; Gemini takes inline PDFs up to 20 MB
 
 # --- AUTH (Better Auth in auth-service/, this API only verifies its JWTs) ---
