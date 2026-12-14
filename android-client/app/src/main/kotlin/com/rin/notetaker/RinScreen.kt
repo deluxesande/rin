@@ -375,6 +375,7 @@ private fun LibraryView(
     onListViewChange: (Boolean) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var segment by rememberSaveable(app.currentCourse?.id) { mutableIntStateOf(0) }
     val courses = app.libraryCourses
     val courseNames = courses.associate { it.id to it.name }
     val available = app.lectures.filter(app::visible)
@@ -403,7 +404,16 @@ private fun LibraryView(
         }
         else if (!app.isLocalFolder(scope)) Text(scope.id, style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(if (scope == null) 14.dp else 4.dp))
+        // A folder page has three quiet segments scoped to that folder; Lectures is the lecture list below.
+        if (scope != null) {
+            RinSegments(folderSegments, segment, { segment = it })
+            Spacer(Modifier.height(8.dp))
+            when (segment) {
+                1 -> { FolderTopics(app, scope); Spacer(Modifier.height(48.dp)); return@Column }
+                2 -> { FolderPapers(app, scope); Spacer(Modifier.height(48.dp)); return@Column }
+            }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             RinSearchField(query, { query = it }, if (scope != null) "Search lectures" else "Search notes and folders", Modifier.weight(1f))
             RinViewToggle(listView, onListViewChange)
@@ -467,7 +477,7 @@ private fun LibraryView(
             }
             Spacer(Modifier.height(16.dp))
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(NAV_CLEARANCE))
     }
     } // PullToRefreshBox
 }
@@ -579,6 +589,9 @@ private fun PaperPreview(title: String, excerpt: String, caption: String, modifi
         if (!compact && summary.isNotBlank() && caption.isNotBlank()) Text(caption, style = MaterialTheme.typography.labelSmall, color = colors.primary)
     }
 }
+
+/** Extra room under scrolling content so the raised mic and the bar never cover the last card. */
+internal val NAV_CLEARANCE = 56.dp
 
 private const val NAV_HOME = 0
 private const val NAV_NOTES = 1
@@ -711,7 +724,8 @@ private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -
             LectureStatus(app, lecture, work)
             if (hasContent && !showTabs) Spacer(Modifier.height(16.dp))
         } else if (!hasContent) {
-            Text(if (lecture.submitted) "No notes available." else "Saved on device", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (lecture.submitted) Text("No notes available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else UnsentNote(app, lecture)
         }
         if (result != null && hasContent) {
             if (hasTranscript && (!hasNotes || transcript)) {
@@ -735,6 +749,21 @@ private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -
                 RinCorrectionSheet(wrong, { heard, should -> app.saveCorrection(heard, should); correcting = null }, { correcting = null })
             }
         }
+    }
+}
+
+/** A recording that hasn't been sent: say what it is and the one next step, quietly. Sending itself stays in More actions. */
+@Composable
+private fun UnsentNote(app: MainActivity, lecture: Lecture) {
+    val colors = MaterialTheme.colorScheme
+    val length by androidx.compose.runtime.produceState<Long?>(null, lecture.id) { value = app.activityDurations(listOf(lecture))[lecture.id] }
+    Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(length?.takeIf { it > 0 }?.let { "${activityDuration(it)} recording, saved on this phone." } ?: "Saved on this phone.",
+            style = MaterialTheme.typography.bodyLarge)
+        if (app.account == null) {
+            Text("Sign in to send it to Rin and get notes.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            RinButton("Sign in", { app.accountOpen = true }, kind = RinButtonKind.Text)
+        } else Text("To get notes, open More actions at the top and send it to Rin.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     }
 }
 

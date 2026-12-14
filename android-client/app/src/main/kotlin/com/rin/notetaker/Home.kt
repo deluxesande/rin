@@ -70,7 +70,7 @@ internal fun HomeView(app: MainActivity, onActivity: () -> Unit, onSettings: () 
             lectures.maxByOrNull { it.createdAt }?.let { ContinueCard(app, it) }
             ActivityStrip(app, lectures, zone, today, onActivity)
             StatBlock(app, lectures, zone, today)
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(NAV_CLEARANCE))
         }
     }
 }
