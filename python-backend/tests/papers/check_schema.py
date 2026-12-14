@@ -25,13 +25,15 @@ def keys(node, found: set[str]) -> set[str]:
 
 
 sent = _transformers.t_schema(genai.Client(api_key="offline")._api_client, PaperExtraction)
+assert sent is not None
 used = keys(sent.model_dump(exclude_none=True, mode="json"), set())
 assert "max_items" not in used, "an array maximum in the schema makes Gemini answer 400 too many states"
 assert "min_items" in used  # a lower bound is fine and keeps empty answers out
 
 # The 1-500 contract still holds after parsing.
 question = PaperQuestion(number="1", marks=1, question_type="essay", content="Define a tree", topic="Trees")
-assert len(PaperExtraction(questions=[question] * settings.MAX_PAPER_QUESTIONS).questions) == settings.MAX_PAPER_QUESTIONS
+full = PaperExtraction(questions=[question] * settings.MAX_PAPER_QUESTIONS)
+assert len(full.questions) == settings.MAX_PAPER_QUESTIONS
 for count in (0, settings.MAX_PAPER_QUESTIONS + 1):
     try:
         PaperExtraction(questions=[question] * count)
