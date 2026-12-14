@@ -93,6 +93,7 @@ Backend checks run with `sh tests/run_all.sh` from `python-backend/`. Android em
 - Terms used in the project. [Glossary](GLOSSARY.md)
 - Final-year project proposal. [Proposal](docs/final-year-project.md)
 - Local OCR pilot for digital PDFs and photographed papers. [Paper OCR pilot](docs/paper-ocr-pilot.md)
+- Per-upload input routing for paper extraction. [Paper extraction routing](docs/paper-extraction-routing.md)
 
 ## Background
 
