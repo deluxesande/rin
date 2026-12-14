@@ -255,6 +255,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    internal suspend fun loadPaperSource(paperId: String, page: Int, questionId: String? = null): PaperSourcePage? {
+        val client = checkNotNull(api)
+        return withContext(Dispatchers.IO) { client.paperSourcePage(paperId, page, questionId) }
+    }
+
     internal fun closePaper() {
         paperQuestionsRequest?.cancel()
         openPaper = null

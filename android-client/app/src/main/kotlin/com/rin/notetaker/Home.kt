@@ -27,6 +27,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -274,17 +277,26 @@ internal fun TopicQuestionsView(app: MainActivity) {
 @Composable
 internal fun PaperQuestionsView(app: MainActivity) {
     val paper = app.openPaper ?: return
+    var previewOpen by remember(paper.id) { mutableStateOf(false) }
+    var sourceQuestion by remember(paper.id) { mutableStateOf<TopicQuestion?>(null) }
     QuestionsView(paper.title.ifBlank { "Past paper" }, paper.year.takeIf { it > 0 }?.toString().orEmpty(),
-        app.paperQuestions, app.paperQuestionsFailed, "No questions were extracted for this paper.") { app.showPaper(paper) }
+        app.paperQuestions, app.paperQuestionsFailed, "No questions were extracted for this paper.",
+        sourceAction = { RinButton("Source page preview", { sourceQuestion = null; previewOpen = true }, kind = RinButtonKind.Text) },
+        questionSourceAction = { question ->
+            RinButton("Find original page", { sourceQuestion = question; previewOpen = true }, kind = RinButtonKind.Text)
+        }) { app.showPaper(paper) }
+    if (previewOpen) key(paper.id, sourceQuestion?.id) { PaperSourceView(app, paper, sourceQuestion) { previewOpen = false } }
 }
 
 @Composable
 private fun QuestionsView(title: String, subtitle: String, questions: List<TopicQuestion>?, failed: Boolean,
-                          empty: String, onRetry: () -> Unit) {
+                          empty: String, sourceAction: @Composable () -> Unit = {},
+                          questionSourceAction: @Composable (TopicQuestion) -> Unit = {}, onRetry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        sourceAction()
         when {
             failed -> GuideCard("Couldn’t load the questions", "Check your connection and try again.") {
                 RinButton("Try again", onRetry, kind = RinButtonKind.Text)
@@ -296,6 +308,7 @@ private fun QuestionsView(title: String, subtitle: String, questions: List<Topic
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(questionLabel(question), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primary)
                         Text(question.content, style = MaterialTheme.typography.bodyMedium)
+                        questionSourceAction(question)
                     }
                 }
             }
