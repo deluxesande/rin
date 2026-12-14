@@ -69,13 +69,11 @@ Open **Account**, scroll down, and tap **Use dev account (skip sign-in)**. The s
 
 ### Over Wi-Fi
 
-With the phone plugged in once, switch `adb` to TCP and reconnect by address:
+Run this from the repository root, with the phone plugged in the first time or its address at hand:
 
 ```sh
-adb tcpip 5555
-adb connect <phone-ip>:5555
-adb reverse tcp:8000 tcp:8000
-adb reverse tcp:9000 tcp:9000
+just device          # uses the USB-attached phone's Wi-Fi address
+just device 192.168.1.50
 ```
 
-Now unplug. The tunnel belongs to `adb` on the phone, so it stays up with the cable gone and the app talks to the laptop over Wi-Fi. It dies on phone reboot, `adb kill-server`, or a change of Wi-Fi network; rerun the last three commands (`adb connect` first if `adb devices` is empty). The phone and laptop must share a network.
+It switches `adb` to TCP, reconnects by address, and sets up the tunnels. Unplug afterwards: the tunnel belongs to `adb` on the phone, so it stays up with the cable gone and the app talks to the laptop over Wi-Fi. It dies on phone reboot, `adb kill-server`, or a change of Wi-Fi network; rerun `just device`. The phone and laptop must share a network.
