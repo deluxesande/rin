@@ -14,7 +14,7 @@ router = APIRouter()
 async def confirm_upload(job_id: str, student: CurrentStudent = Depends(current_student)):
     # The client calls this after sending the file to its upload URL; only then is the job queued
     # 1. The job must exist
-    job = await run_in_threadpool(get_job, job_id, student.id)
+    job = await run_in_threadpool(get_job, job_id, student.id, confirm_upload=True)
     if job is None:
         return JSONResponse({"error": "Job not found"}, status_code=404)
 

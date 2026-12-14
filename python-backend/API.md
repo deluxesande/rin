@@ -313,7 +313,7 @@ PDFs and paper jobs are retained, including failures; failed-paper cleanup is no
 
 ### `GET /papers?unit_id=CSC%202101`
 
-Returns an array of `{id, year, title, created_at, job_id, status}`, newest year first, then newest upload.
+Returns an array of `{id, year, title, created_at, job_id, status, can_retry}`, newest year first, then newest upload. `can_retry` is true only for the uploader and a failed or unfinished job.
 `limit` defaults to 50 (1–100); `offset` defaults to 0 (nonnegative).
 Status is `uploading`, `queued`, `processing`, `done` or `failed` (null only if the paper has no job).
 
@@ -321,6 +321,12 @@ Status is `uploading`, `queued`, `processing`, `done` or `failed` (null only if 
 
 Returns `{id, unit_id, title, year, status, questions}` for one ready paper. `questions` uses the topic detail question fields, ordered by printed number and ID. `limit` defaults to 100 (1–100); `offset` defaults to 0.
 Access follows the caller's course scope (currently course ownership); unknown or out-of-scope papers return `404`, and papers not ready return `409`.
+
+### `POST /papers/{paper_id}/retry`
+
+Uploader only, within the caller's course scope. Returns `404` for an unknown or unauthorized paper. Does not create a paper or job. Returns `{paper_id, job_id, status}`. If the source PDF is retained, queues the same job; if it needs a file, returns `status: "reselect"` and a fresh `upload` form. Use the same job's upload confirmation after sending that PDF. Already queued, processing, or ready jobs return their current status without starting another run. A concurrent transition that cannot be resolved returns `409`.
+
+Paper deletion is not exposed. Signed POST policies can still write to the paper's key after a database delete; safe deletion needs durable cleanup covering the full upload lease and in-flight uploads, not a one-shot object delete.
 
 ### `GET /topics?unit_id=CSC%202101`
 

@@ -1,5 +1,6 @@
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +15,7 @@ import settings
 from services.db.engine import connection
 from services.db.models import Job, LecturerHint, Paper, Question, Student, Topic, Transcript
 from services.jobs.delete import delete_expired_jobs
+from services.jobs.update import claim_job, fail_job, requeue_stale
 from services.papers.get import get_papers
 from services.papers.routes import failed_marks, route_counts
 from services.storage import s3
@@ -112,12 +114,23 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
     audio_policy = s3.presign_upload("uploads/test.wav")["fields"]["policy"]
     assert ["content-length-range", 1, settings.MAX_UPLOAD_BYTES] in json.loads(base64.b64decode(audio_policy))["conditions"]
 
+    retry_path = f"/papers/{created['paper_id']}/retry"
+    with patch.object(s3, "get_size", return_value=None) as stat:
+        assert client.post(retry_path, headers=other).status_code == 404
+        stat.assert_not_called()
+        recovered = client.post(retry_path, headers=headers).json()
+        assert recovered["status"] == "reselect"
+        assert recovered["paper_id"] == created["paper_id"] and recovered["job_id"] == created["job_id"]
+        assert recovered["upload"]["fields"]["key"] == key
+        assert len(papers("CSC 2101", owner)) == 1 and papers("CSC 2101", owner)[0]["can_retry"]
+
     with patch("api.jobs.update.get_size", return_value=20), patch.object(s3, "get_size", return_value=20), \
             patch.object(s3, "download", side_effect=download), \
             patch.object(s3, "delete") as remove, patch.object(paper.gemini, "generate", side_effect=generate) as generated, \
             patch.object(paper.gemini, "embed", side_effect=embed), patch.object(settings, "PAPER_OCR_ENABLED", False):
         assert not paper.process_next()  # Uploads are never claimed before confirmation.
-        assert client.post(f"/jobs/{created['job_id']}/uploaded", headers=other).status_code == 200
+        assert client.post(f"/jobs/{created['job_id']}/uploaded", headers=other).status_code == 404
+        assert client.post(f"/jobs/{created['job_id']}/uploaded", headers=headers).status_code == 200
         # Gemini errors on the PDF, so the last-resort OCR text is tried once (and only because OCR is enabled).
         results = [RuntimeError("503 UNAVAILABLE")]
         with patch.object(settings, "PAPER_OCR_ENABLED", True), patch.object(paper, "run", side_effect=run_ocr) as ocr, \
@@ -185,14 +198,27 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
         assert client.get(f"{question_path}?limit=1&offset=1", headers=headers).json()["questions"] == questions[1:2]
         assert client.get(question_path, headers=other).status_code == 404
 
-        # 3. Bad PDFs and failed embedding calls fail the job and retain its PDF.
+        # 3. Retrying one failed job reuses its identity and fences stale workers.
         with connection() as db:
             db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
+        stale = claim_job("paper")
+        assert stale is not None and stale["id"] == created["job_id"]
+        with connection() as db:
+            db.execute(update(Job).where(Job.id == stale["id"]).values(attempts=3))
+        assert requeue_stale(-1) == 1
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _: client.post(retry_path, headers=headers).json(), range(4)))
+        assert all(result == {"paper_id": created["paper_id"], "job_id": stale["id"], "status": "queued"} for result in results)
+        fail_job(stale["id"], claim=stale)
+        with connection() as db:
+            assert tuple(db.execute(select(Job.status, Job.attempts).where(Job.id == stale["id"])).one()) == ("queued", 0)
+
+        # Bad PDFs and failed embedding calls fail the job and retain its PDF.
         with patch.object(s3, "download", side_effect=lambda key, dest: dest.write_bytes(b"not pdf")):
             assert paper.process_next()
         assert next(p for p in papers("CSC 2101", owner) if p["id"] == created["paper_id"])["status"] == "failed"
         with connection() as db:
-            db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
+            db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued", attempts=2))
         with patch.object(paper.gemini, "embed", return_value=[]):
             assert paper.process_next()
         with connection() as db:

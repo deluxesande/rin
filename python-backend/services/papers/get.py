@@ -14,6 +14,7 @@ def get_papers(unit_code: str, student_id: str, limit: int = 50, offset: int = 0
     with connection() as db:
         rows = db.execute(select(
             Paper.id, Paper.year, Paper.title, Paper.created_at, Job.id.label("job_id"), Job.status,
+            func.coalesce((Paper.student_id == student_id) & Job.status.in_(["failed", "uploading"]), False).label("can_retry"),
         ).outerjoin(Job, Job.paper_id == Paper.id).where(Paper.unit_id == unit_id)
           .order_by(Paper.year.desc(), Paper.created_at.desc(), Paper.id).limit(limit).offset(offset)).mappings().all()
     return [dict(row) for row in rows]
