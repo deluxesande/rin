@@ -72,6 +72,25 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
                 return outcome to result
             }
 
+            if (options.getString("phase3b") == "true") {
+                val originalLayout = app.papersListView
+                try {
+                    runOnMainSync { setState(app, "papersListView", false) }
+                    for ((theme, tag) in listOf(1 to "light", 2 to "dark")) {
+                        runOnMainSync { setState(app, "themeMode", theme) }
+                        tapDescription("Papers"); awaitText("Binary search trees")
+                        tapExact("Papers", 1); awaitText("2 papers"); SystemClock.sleep(500); capture("p3b-folders-$tag")
+                        tapText("Data Structures"); awaitText("Define a tree"); SystemClock.sleep(500); capture("p3b-grid-$tag")
+                        tapDescription("List view"); awaitText("Upload didn’t finish"); capture("p3b-list-$tag")
+                        back(); awaitText("2 papers")
+                        tapText("Data Structures"); awaitText("Upload didn’t finish") // list mode retained
+                        tapDescription("Grid view"); back(); back(); awaitText("What to revise next")
+                    }
+                } finally { runOnMainSync { app.setPapersLayout(originalLayout) } }
+                outcome = Activity.RESULT_OK
+                return outcome to result
+            }
+
             if (options.getString("phase3") == "true") {
                 fun tag(theme: Int) = if (theme == 1) "light" else "dark"
                 fun both(name: String, wait: String? = null) {
@@ -89,7 +108,7 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
                     tapDescription("Papers"); awaitText("Binary search trees"); both("papers-topics", "Binary search trees")
                     check(nodes("Record lecture").isEmpty()) { "The mic is hidden on Papers" }
                     tapText("CSC 2101"); SystemClock.sleep(700); both("papers-filtered")
-                    tapExact("Papers", 1); awaitText("2024"); both("papers-list")
+                    tapExact("Papers", 1); tapText("Data Structures"); awaitText("2024"); both("papers-list")
                     tapExact("Topics", 0); tapText("Binary search trees"); awaitText("Explain how a binary search tree"); both("topic-questions"); back(); awaitText("Add paper")
                     // Add paper: the form, then each way it can stop, then success.
                     tapDescription("Add paper"); awaitText("Add a past paper"); both("add-form")
@@ -101,7 +120,7 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
                     awaitText("Couldn’t send your paper"); both("add-upload-failed")
                     tapText("Try again"); awaitText("Getting it safely over"); both("add-sending")
                     awaitText("Sent to CSC 2101"); both("add-sent")
-                    tapText("Done"); awaitText("Add paper"); SystemClock.sleep(600); tapExact("Papers", 1); awaitText("good-paper.pdf"); both("papers-reading")
+                    tapText("Done"); awaitText("Add paper"); SystemClock.sleep(600); tapExact("Papers", 1); tapText("Data Structures"); awaitText("good-paper.pdf"); both("papers-reading")
                     waitUntil { nodes("Reading").isEmpty() }; both("papers-ready")
                     // The lecture page: the same small orb while processing, and the same small disc on a failure.
                     runOnMainSync { app.openLecture(seeds[0].first) }

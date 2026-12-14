@@ -521,13 +521,32 @@ private fun CourseFolder(
     course: Course, lectures: List<Lecture>, contents: Map<String, LectureContent>, modifier: Modifier,
     tint: Int?, onMore: (() -> Unit)? = null, choice: Boolean? = null, open: () -> Unit,
 ) {
+    val latest = lectures.firstOrNull()
+    FolderCard(course.name, lectureCount(lectures.size), modifier, tint, onMore, choice, latest != null, open = open) { page ->
+        latest?.let {
+            val result = contents[it.id]
+            PaperPreview(title(it, result), result?.notes.orEmpty(), status(it, result), page, compact = true)
+        }
+    }
+}
+
+@Composable
+internal fun FolderCard(
+    name: String, count: String, modifier: Modifier, tint: Int?, onMore: (() -> Unit)? = null,
+    choice: Boolean? = null, hasPages: Boolean, pressScale: Boolean = false, open: () -> Unit,
+    behind: (@Composable (Modifier) -> Unit)? = null,
+    preview: @Composable (Modifier) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val dark = rinDark()
     val back = tint?.let { lerp(folderTints[it.coerceIn(0, folderTints.lastIndex)], colors.surface, if (dark) .72f else 0f) } ?: colors.surfaceContainerHigh
     val front = tint?.let { lerp(folderTints[it.coerceIn(0, folderTints.lastIndex)], colors.surface, if (dark) .82f else .55f) } ?: colors.surfaceContainer
-    val interaction = if (choice == null) Modifier.combinedClickable(role = Role.Button, onClick = open, onLongClick = onMore)
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val press = if (pressScale) Modifier.folderPressScale(source) else Modifier
+    val interaction = if (pressScale) Modifier.clickable(interactionSource = source, indication = null, role = Role.Button, onClick = open)
+        else if (choice == null) Modifier.combinedClickable(role = Role.Button, onClick = open, onLongClick = onMore)
         else Modifier.selectable(choice, role = Role.RadioButton, onClick = open)
-    Column(modifier.clip(pageShape).then(interaction)) {
+    Column(modifier.then(press).clip(pageShape).then(interaction)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 104.dp).clipToBounds().clearAndSetSemantics { }) {
             Canvas(Modifier.matchParentSize()) {
                 val w = size.width
@@ -541,13 +560,11 @@ private fun CourseFolder(
                 }
                 drawPath(outline, back)
             }
-            val latest = lectures.firstOrNull()
-            if (latest != null) {
-                Box(Modifier.padding(horizontal = 14.dp).offset(y = 17.dp).fillMaxWidth().height(78.dp).rotate(-5f)
-                    .background(front, pageShape).border(1.dp, colors.outlineVariant, pageShape))
-                val result = contents[latest.id]
-                PaperPreview(title(latest, result), result?.notes.orEmpty(), status(latest, result),
-                    Modifier.padding(start = 12.dp, top = 24.dp, end = 12.dp).fillMaxWidth(), compact = true)
+            if (hasPages) {
+                val backPage = Modifier.padding(horizontal = 14.dp).offset(y = 17.dp).fillMaxWidth().rotate(-5f)
+                if (behind != null) behind(backPage)
+                else Box(backPage.height(78.dp).background(front, pageShape).border(1.dp, colors.outlineVariant, pageShape))
+                preview(Modifier.padding(start = 12.dp, top = 24.dp, end = 12.dp).fillMaxWidth())
             }
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(12.dp)
                 .background(front, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)))
@@ -555,8 +572,8 @@ private fun CourseFolder(
         }
         Row(Modifier.fillMaxWidth().background(front).padding(start = 12.dp, end = 2.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(course.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(lectureCount(lectures.size), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(count, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             }
             if (onMore != null) Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "More actions", onClick = onMore), contentAlignment = Alignment.Center) {
                 Glyph("more", "More actions", tint = colors.onSurfaceVariant, size = 20.dp)
@@ -576,20 +593,33 @@ private fun FolderSelectBox(selected: Boolean, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PaperPreview(title: String, excerpt: String, caption: String, modifier: Modifier, compact: Boolean = false, menuInset: Boolean = false) {
+internal fun PaperPreview(title: String, excerpt: String, caption: String, modifier: Modifier, compact: Boolean = false,
+    menuInset: Boolean = false, plain: Boolean = false, leading: (@Composable () -> Unit)? = null,
+) {
     val colors = MaterialTheme.colorScheme
-    val displayTitle = remember(title) { notePreviewText(title).ifBlank { title } }
-    val summary = remember(excerpt) { notePreviewText(excerpt) }
+    val displayTitle = remember(title, plain) { if (plain) title else notePreviewText(title).ifBlank { title } }
+    val summary = remember(excerpt, plain) { if (plain) excerpt else notePreviewText(excerpt) }
     Column(modifier.heightIn(min = if (compact) 80.dp else 136.dp)
         .background(colors.surface, pageShape).border(1.dp, colors.outlineVariant, pageShape)
         .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = if (compact) 20.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(displayTitle, Modifier.padding(end = if (menuInset) 28.dp else 0.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-            maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-        val body = summary.ifBlank { caption }
-        if (body.isNotBlank()) Text(body, style = MaterialTheme.typography.bodySmall,
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            leading?.invoke()
+            Text(displayTitle, Modifier.padding(end = if (menuInset) 28.dp else 0.dp), style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (plain && summary.isBlank()) {
+            Column(Modifier.clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                repeat(if (compact) 2 else 3) { line ->
+                    Box(Modifier.fillMaxWidth(if (line == 1) .68f else .9f).height(3.dp)
+                        .background(colors.outlineVariant.copy(alpha = .55f), CircleShape))
+                }
+            }
+        }
+        val body = if (plain) summary else summary.ifBlank { caption }
+        if (body.isNotBlank()) Text(body, style = if (plain) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant, maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis)
-        if (!compact && summary.isNotBlank() && caption.isNotBlank()) Text(caption, style = MaterialTheme.typography.labelSmall, color = colors.primary)
+        if (!compact && (plain || summary.isNotBlank()) && caption.isNotBlank()) Text(caption, style = MaterialTheme.typography.labelSmall, color = colors.primary)
     }
 }
 

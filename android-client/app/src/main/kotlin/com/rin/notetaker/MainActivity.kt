@@ -394,6 +394,14 @@ class MainActivity : ComponentActivity() {
     }
     private var previews by mutableStateOf<Map<String, LectureContent>>(emptyMap())
     internal val libraryContent get() = previews + content
+    internal var papersListView by mutableStateOf(false)
+        private set
+
+    internal fun setPapersLayout(list: Boolean) {
+        papersListView = list
+        prefs.edit().putBoolean("papers_list", list).apply()
+    }
+
     private val prefs by lazy { getSharedPreferences("server", MODE_PRIVATE) }
     internal val savedApi get() = prefs.getString("api", if (BuildConfig.DEBUG) "http://127.0.0.1:8000" else "").orEmpty()
     internal val savedAuth get() = prefs.getString("auth", if (BuildConfig.DEBUG) "http://127.0.0.1:3000" else "").orEmpty()
@@ -407,6 +415,7 @@ class MainActivity : ComponentActivity() {
         recorder = VoiceRecorder(this, store)
         micKey = prefs.getString("mic_key", null)
         showMicReadout = prefs.getBoolean("mic_readout", false)
+        papersListView = prefs.getBoolean("papers_list", false)
         themeMode = prefs.getInt("theme", 0)
         haptics = prefs.getBoolean("haptics", true)
         autoProcess = prefs.getBoolean("auto_process", true)
