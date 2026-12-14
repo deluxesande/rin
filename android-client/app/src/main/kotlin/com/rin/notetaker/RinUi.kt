@@ -383,65 +383,6 @@ internal fun RinSettingRow(label: String, detail: String? = null, onClick: (() -
 
 private class ProcessingPalette(val highlight: Color, val light: Color, val body: Color, val edge: Color)
 
-private val uploadLight = ProcessingPalette(Color(0xFFFFF1CF), Color(0xFFFFD68C), Color(0xFFF2B35A), Color(0xFFC77B1E))
-private val uploadDark = ProcessingPalette(Color(0xFFFFE4AB), Color(0xFFFFCA78), Color(0xFFE8A852), Color(0xFF9A5C25))
-private val processingLight = ProcessingPalette(Color(0xFFF1F1F1), Color(0xFFD7D7D7), Color(0xFFAEAEAE), Color(0xFF818181))
-private val processingDark = ProcessingPalette(Color(0xFFD4D4D4), Color(0xFFB0B0B0), Color(0xFF878787), Color(0xFF595959))
-
-/**
- * The processing orb, and nothing around it. A warm fill rises inside the sphere from the bottom as [level] (0 to 1, from
- * real signals only) grows; the grey above it is the work still to come.
- */
-@Composable
-internal fun RinProcessingMark(level: Float, stage: Int = 0, modifier: Modifier = Modifier) {
-    val dark = rinDark()
-    val grey = if (dark) processingDark else processingLight
-    val warm = if (dark) uploadDark else uploadLight
-    val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val reduced = motionScale?.scaleFactor == 0f
-    val arrival = remember { Animatable(0f) }
-    LaunchedEffect(arrival) {
-        if (reduced) arrival.snapTo(1f)
-        else arrival.animateTo(1f, tween(480, easing = settle))
-    }
-    // A slow breath marks each new stage, then rests after three cycles so a long wait never loops forever.
-    val breathing = remember(stage) { Animatable(0f) }
-    LaunchedEffect(stage, reduced) {
-        if (reduced) return@LaunchedEffect
-        repeat(3) {
-            breathing.animateTo(1f, tween(2400, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-            breathing.animateTo(0f, tween(2400, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-        }
-    }
-    val breath = if (reduced) 0f else breathing.value
-    val orb = remember { androidx.compose.ui.graphics.Path() } // reused every frame instead of rebuilt
-    val fill by animateFloatAsState(level.coerceIn(0f, 1f), tween(if (reduced) 0 else 280, easing = settle), label = "Orb level")
-    Canvas(modifier.size(96.dp)) {
-        val gathered = if (reduced) 1f else arrival.value
-        val c = center
-        val r = (20f + 3f * gathered).dp.toPx() * (1f + .03f * breath)
-        val glowRadius = (46f - 8f * gathered).dp.toPx()
-        drawCircle(Brush.radialGradient(0f to grey.body.copy(alpha = .18f), 1f to Color.Transparent,
-            center = c, radius = glowRadius), glowRadius, c)
-        if (fill > 0f) drawCircle(Brush.radialGradient(0f to warm.body.copy(alpha = .22f * fill), 1f to Color.Transparent,
-            center = c, radius = glowRadius), glowRadius, c)
-        val lit = Offset(c.x - (.55f - .25f * gathered) * r, c.y - .34f * r)
-        fun sphere(palette: ProcessingPalette) = Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
-            1f to palette.edge, center = lit, radius = 1.5f * r)
-        drawCircle(sphere(grey), r, c)
-        if (fill > 0f) {
-            val surface = c.y + r - 2f * r * fill
-            orb.rewind()
-            orb.addOval(androidx.compose.ui.geometry.Rect(c, r))
-            // Clipped to the sphere, so the orb stays the only shape: same shading, warm colour, below the level line.
-            clipPath(orb) {
-                clipRect(top = surface) { drawCircle(sphere(warm), r, c) }
-                drawLine(Color.White.copy(alpha = .5f), Offset(c.x - r, surface), Offset(c.x + r, surface), strokeWidth = 1.5.dp.toPx())
-            }
-        }
-    }
-}
-
 // A calm warm disc shaded like the orb. The glyph is a standard Reicon, so the state reads at a glance.
 private class FailureDisc(val palette: ProcessingPalette, val glyph: Color)
 private val failureLight = FailureDisc(ProcessingPalette(Color(0xFFFFF0E9), Color(0xFFFBD9CB), Color(0xFFF1B9A4), Color(0xFFD98F75)), Color(0xFF6E2F20))
@@ -515,7 +456,7 @@ internal fun RinLectureStatus(
     val working = work == LectureWork.Uploading || work == LectureWork.Processing
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (working) {
-            RinProcessingMark(level = orbLevel(step, uploadProgress.takeIf { work == LectureWork.Uploading }), stage = step ?: -1)
+            ProcessingOrb(orbMotion(step, uploadProgress.takeIf { work == LectureWork.Uploading }), rinDark(), Modifier.size(96.dp))
         } else RinFailureMark(work)
         // One announcement per change: the step, then the headline and detail, read as a single live string.
         Column(Modifier.widthIn(max = 320.dp).clearAndSetSemantics {

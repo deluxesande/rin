@@ -26,19 +26,36 @@ class ProcessingStepTest {
         assertEquals("Step 3 of 3", stepPosition(2))
     }
 
-    @Test fun `orb level stays short of full until the server accepts`() {
+    @Test fun `upload progress stays short of full until the server accepts`() {
         assertEquals(.96f, displayedUploadFraction(1f), 0f)
         assertEquals(.4f, displayedUploadFraction(.4f), 0f)
         assertEquals(0f, displayedUploadFraction(-1f), 0f)
     }
 
-    @Test fun `orb level uses only real signals`() {
-        assertEquals(0f, orbLevel(0, null), 0f)
-        assertEquals(.3f / 3f, orbLevel(0, .3f), 1e-6f)
-        assertEquals(1f / 3f, orbLevel(1, .9f), 0f) // transcription reports no progress, so it only holds its level
-        assertEquals(2f / 3f, orbLevel(2, null), 0f)
-        assertEquals(0f, orbLevel(null, .5f), 0f)
-        assertTrue(orbLevel(0, 5f) <= 1f / 3f)
+    @Test fun `orb motion follows the stage and uses only real signals`() {
+        val upload = orbMotion(0, null)
+        val transcribing = orbMotion(1, .9f) // transcription reports no progress, so upload bytes must not matter here
+        val notes = orbMotion(2, null)
+        assertTrue(transcribing.energy > upload.energy && transcribing.energy > notes.energy)
+        assertTrue(transcribing.tempo > upload.tempo && transcribing.tempo > notes.tempo)
+        assertTrue(upload.warmth < transcribing.warmth && transcribing.warmth < notes.warmth)
+        assertEquals(1f, notes.warmth, 0f)
+        assertEquals(orbMotion(1, null).energy, transcribing.energy, 0f)
+    }
+
+    @Test fun `upload bytes nudge energy but stay calmer than transcribing`() {
+        val none = orbMotion(0, null)
+        val half = orbMotion(0, .5f)
+        val all = orbMotion(0, 5f)
+        assertTrue(half.energy > none.energy && all.energy >= half.energy)
+        assertTrue(all.energy < orbMotion(1, null).energy)
+        assertTrue(all.warmth < orbMotion(1, null).warmth)
+    }
+
+    @Test fun `unknown state is calm and grey`() {
+        val unknown = orbMotion(null, .8f)
+        assertEquals(0f, unknown.warmth, 0f)
+        assertTrue(unknown.energy <= orbMotion(0, null).energy)
     }
 
     @Test fun `upload meter reports each whole percent once and never past 100`() {

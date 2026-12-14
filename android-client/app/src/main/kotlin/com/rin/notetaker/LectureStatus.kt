@@ -42,16 +42,22 @@ internal fun processingStep(work: LectureWork, known: Boolean, transcriptComplet
 
 internal fun stepPosition(step: Int) = "Step ${step + 1} of ${processingSteps.size}"
 
+/** How alive the processing orb is: outline deformation, drift speed and warmth (0 grey, 1 Rin warm). */
+internal class OrbMotion(val energy: Float, val tempo: Float, val warmth: Float)
+
 /**
- * How full the orb is, from 0 to 1, using only real signals: each completed stage fills a third, and the
- * upload stage fills its third in proportion to bytes actually sent. Transcription and notes report no
- * percentage, so they hold at their stage level instead of creeping.
+ * Stage drives the orb's motion, from real signals only: upload is calm and slow, transcribing is the most active,
+ * and writing notes settles into Rin's warm colour. Inside the upload stage the real share of bytes sent nudges
+ * energy and tempo up; the later stages report no percentage, so they never creep.
  */
-internal fun orbLevel(step: Int?, uploadFraction: Float?): Float = when (step) {
-    0 -> (uploadFraction ?: 0f).coerceIn(0f, 1f) / 3f
-    1 -> 1f / 3f
-    2 -> 2f / 3f
-    else -> 0f
+internal fun orbMotion(step: Int?, uploadFraction: Float?): OrbMotion = when (step) {
+    0 -> {
+        val sent = (uploadFraction ?: 0f).coerceIn(0f, 1f)
+        OrbMotion(energy = .06f + .08f * sent, tempo = .6f + .3f * sent, warmth = .12f * sent)
+    }
+    1 -> OrbMotion(energy = .34f, tempo = 1.35f, warmth = .4f)
+    2 -> OrbMotion(energy = .12f, tempo = .55f, warmth = 1f)
+    else -> OrbMotion(energy = .05f, tempo = .5f, warmth = 0f)
 }
 
 /** Bytes are handed to the network before the server confirms and finishes, so the arc stays short of full until then. */

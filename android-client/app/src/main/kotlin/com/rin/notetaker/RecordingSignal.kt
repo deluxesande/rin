@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -24,6 +25,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.log10
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val HEARD_LEVEL = 0.25f // about -42 dB on the meter below
@@ -76,15 +78,7 @@ internal fun RecordingSignal(recording: Long?, readAmplitude: () -> Int, presenc
     val breath by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
     val ripple by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "Ripple")
     val palette = if (dark) pearlPalette else warmPalette
-    val haloPaint = remember(palette) {
-        val stops = FloatArray(33) { it / 32f }
-        val colors = IntArray(33) { i ->
-            val falloff = ((exp(-4.5f * stops[i] * stops[i]) - exp(-4.5f)) / (1f - exp(-4.5f))).coerceIn(0f, 1f)
-            android.graphics.Color.argb((falloff * 255).toInt(), android.graphics.Color.red(palette.halo),
-                android.graphics.Color.green(palette.halo), android.graphics.Color.blue(palette.halo))
-        }
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { shader = RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP) }
-    }
+    val haloPaint = remember(palette) { haloPaintFor(palette) }
     Canvas(modifier) {
         val center = Offset(size.width / 2, size.height / 2)
         val alive = if (motionAllowed) awake else 0f
@@ -102,6 +96,66 @@ internal fun RecordingSignal(recording: Long?, readAmplitude: () -> Int, presenc
         // The body swells and softens with the breath, like something alive and warm under the surface.
         scale(1f + .05f * breathing * presence + .06f * voice, 1f - .04f * breathing * presence - .03f * voice, pivot = center) {
             drawOrb(palette, center, radius, if (alive > 0f) phase else 0f, voice, presence, alive)
+        }
+    }
+}
+
+private fun haloPaintFor(palette: OrbPalette): Paint {
+    val stops = FloatArray(33) { it / 32f }
+    val colors = IntArray(33) { i ->
+        val falloff = ((exp(-4.5f * stops[i] * stops[i]) - exp(-4.5f)) / (1f - exp(-4.5f))).coerceIn(0f, 1f)
+        android.graphics.Color.argb((falloff * 255).toInt(), android.graphics.Color.red(palette.halo),
+            android.graphics.Color.green(palette.halo), android.graphics.Color.blue(palette.halo))
+    }
+    return Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { shader = RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP) }
+}
+
+private val greyLightOrb = OrbPalette(Color(0xFFF1F1F1), Color(0xFFD7D7D7), Color(0xFFAEAEAE), Color(0xFF818181), 0xFFAEAEAE.toInt())
+private val greyDarkOrb = OrbPalette(Color(0xFFD4D4D4), Color(0xFFB0B0B0), Color(0xFF878787), Color(0xFF595959), 0xFF878787.toInt())
+private val warmDarkOrb = OrbPalette(Color(0xFFFFE4AB), Color(0xFFFFCA78), Color(0xFFE8A852), Color(0xFF9A5C25), 0xFFE8A852.toInt())
+
+private fun blend(from: OrbPalette, to: OrbPalette, t: Float) = OrbPalette(
+    androidx.compose.ui.graphics.lerp(from.highlight, to.highlight, t), androidx.compose.ui.graphics.lerp(from.light, to.light, t),
+    androidx.compose.ui.graphics.lerp(from.body, to.body, t), androidx.compose.ui.graphics.lerp(from.edge, to.edge, t),
+    androidx.compose.ui.graphics.lerp(Color(from.halo), Color(to.halo), t).toArgb(),
+)
+
+/**
+ * The recording orb's own renderer (drawOrb: deforming outline, drifting shading, breathing, soft halo) in its muted
+ * state while a lecture processes. [motion] sets how deformed, how fast and how warm it is. No ripple rings.
+ */
+@Composable
+internal fun ProcessingOrb(motion: OrbMotion, dark: Boolean, modifier: Modifier = Modifier) {
+    val moving = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f
+    val ease = tween<Float>(if (moving) 280 else 0, easing = CubicBezierEasing(.23f, 1f, .32f, 1f))
+    val energy by animateFloatAsState(motion.energy, ease, label = "Orb energy")
+    val tempo by animateFloatAsState(motion.tempo, ease, label = "Orb tempo")
+    val warmth by animateFloatAsState(motion.warmth, ease, label = "Orb warmth")
+    var phase by remember { mutableFloatStateOf(0f) }
+    val tempoNow by rememberUpdatedState(tempo)
+    LaunchedEffect(moving) {
+        if (!moving) { phase = 0f; return@LaunchedEffect }
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            phase = (phase + (now - last) / 1e9f * (2 * PI.toFloat() / 6f) * tempoNow) % (2 * PI.toFloat())
+            last = now
+        }
+    }
+    val breath by rememberInfiniteTransition(label = "Orb life")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
+    val steps = (warmth * 20f).roundToInt()
+    val palette = remember(steps, dark) {
+        blend(if (dark) greyDarkOrb else greyLightOrb, if (dark) warmDarkOrb else warmPalette, steps / 20f)
+    }
+    val haloPaint = remember(palette) { haloPaintFor(palette) }
+    Canvas(modifier) {
+        val center = Offset(size.width / 2, size.height / 2)
+        val breathing = if (moving) breath * (.5f + energy) else 0f
+        val radius = (24f + 2f * breathing).dp.toPx()
+        drawHalo(haloPaint, center, radius * (2.4f + .4f * breathing), .42f + .1f * breathing)
+        scale(1f + .05f * breathing + .06f * energy, 1f - .04f * breathing - .03f * energy, pivot = center) {
+            drawOrb(palette, center, radius, phase, energy, 1f, if (moving) 1f else 0f)
         }
     }
 }

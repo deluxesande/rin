@@ -66,6 +66,27 @@ class StatusInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, result)
                 return
             }
+            if (options.getString("motion") == "true") {
+                // Hold each stage long enough for a host screen recording to show how the orb moves in it.
+                @Suppress("UNCHECKED_CAST")
+                val accepted = MainActivity::class.java.getDeclaredField("acceptedUploads").apply { isAccessible = true }.get(app) as MutableList<String>
+                runOnMainSync { setFixtureState(app, "lectures", listOf(lecture)) }
+                val hold = options.getString("holdMs")?.toLong() ?: 4000L
+                SystemClock.sleep(2500) // the host recording starts just before this
+                for (theme in listOf(1, 2)) {
+                    runOnMainSync { setFixtureState(app, "themeMode", theme); accepted.remove(id); setFixtureState(app, "uploadingLectureId", null)
+                        setFixtureState(app, "content", emptyMap<String, LectureContent>()) }
+                    awaitText("Checking your recording"); SystemClock.sleep(hold)
+                    runOnMainSync { setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .5f) }
+                    awaitText("Step 1 of 3"); SystemClock.sleep(hold)
+                    runOnMainSync { setFixtureState(app, "uploadProgress", null); setFixtureState(app, "uploadingLectureId", null); accepted.add(id) }
+                    awaitText("Step 2 of 3"); SystemClock.sleep(hold)
+                    runOnMainSync { setFixtureState(app, "content", mapOf(id to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true))) }
+                    awaitText("Step 3 of 3"); SystemClock.sleep(hold)
+                }
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             // Real upload through the app's own code path; progress is sampled from real bytes written.
             theme(app, 1)
             runOnMainSync { app.sendRecording(draft, "Fixture") }
@@ -101,14 +122,14 @@ class StatusInstrumentation : Instrumentation() {
                 check(nodes("Try again").isEmpty())
                 capture("stage-$name-$theme")
             }
-            // Render check only: an injected 90% shows the rising fill, which the quick real upload never lingers on.
+            // Render check only: an injected 50% upload; the quick real upload never lingers on a state.
             for (theme in listOf(1, 2)) {
                 runOnMainSync {
                     setFixtureState(app, "themeMode", theme); setFixtureState(app, "content", emptyMap<String, LectureContent>())
-                    setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .9f)
+                    setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .5f)
                 }
                 awaitText("Step 1 of 3")
-                capture("level-$theme")
+                capture("upload-$theme")
             }
             runOnMainSync { setFixtureState(app, "uploadProgress", null); setFixtureState(app, "uploadingLectureId", null) }
             runOnMainSync { setFixtureState(app, "themeMode", 2); setFixtureState(app, "content", mapOf(id to failed)) }
@@ -257,7 +278,7 @@ class StatusInstrumentation : Instrumentation() {
 
     private fun awaitText(text: String) {
         waitUntil { nodes(text).isNotEmpty() }
-        waitForIdleSync()
+        SystemClock.sleep(250) // a continuously animating orb never lets the main thread go idle
     }
 
     private fun waitUntil(condition: () -> Boolean) {
