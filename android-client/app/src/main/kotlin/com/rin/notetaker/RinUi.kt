@@ -62,7 +62,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -411,9 +410,15 @@ internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier
     }
 }
 
-// The diagonals share a slope; the fold stays visibly detached even after it settles.
-private val retryPaper = PathParser().parsePathString("M13 7.5H6Q4 7.5 4 9.5V26Q4 28 6 28H21Q23 28 23 26V17.5Z").toPath()
-private val retryFold = PathParser().parsePathString("M15.6 4.9H24.1Q25.6 4.9 25.6 6.4V14.9Z").toPath()
+// Leave a sliver of daylight between the tapered strokes, even at rest.
+private val retrySweep = PathParser().parsePathString(
+    "M3.5 40 C4.8 24 31 12 32 0 C38 3 39 15 28 20.5 C19 25 7 26 3.5 40Z"
+).toPath()
+private val retryFlick = PathParser().parsePathString(
+    "M9 20 C8 10 12 5.5 22 6.5 C17 10.5 12 14.5 9 20Z"
+).toPath()
+private val retryLight = ProcessingPalette(Color(0xFFC37660), Color(0xFFB95F47), Color(0xFFA94D37), Color(0xFF893F30))
+private val retryDark = ProcessingPalette(Color(0xFFF1C9BC), Color(0xFFE6A38D), Color(0xFFD6866B), Color(0xFFB56750))
 
 @Composable
 internal fun RinProcessingFailure(label: String, retry: (() -> Unit)?, enabled: Boolean) {
@@ -439,17 +444,20 @@ internal fun RinProcessingFailure(label: String, retry: (() -> Unit)?, enabled: 
             contentDescription = "Try again"
             stateDescription = label
         }, contentAlignment = Alignment.Center) {
-        val foldInk = if (enabled) colors.error else colors.onSurfaceVariant.copy(alpha = .55f)
-        val paperInk = androidx.compose.ui.graphics.lerp(foldInk, colors.onSurfaceVariant, .27f)
-        Canvas(Modifier.size(34.dp)) {
-            scale(size.width / 32f, pivot = Offset.Zero) {
-                val outline = Stroke(1.65f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                drawPath(retryPaper, paperInk, style = outline)
-                val peel = if (motionScale?.scaleFactor == 0f) 0f else 1f - arrival.value
-                translate(2f * peel, -2.5f * peel) {
-                    rotate(12f * peel, pivot = Offset(18f, 6f)) {
-                        drawPath(retryFold, foldInk, style = outline)
-                    }
+        val ink = if (rinDark()) retryDark else retryLight
+        val muted = colors.onSurfaceVariant.copy(alpha = .55f)
+        Canvas(Modifier.size(40.dp)) {
+            scale(size.width / 40f, pivot = Offset.Zero) {
+                val gap = if (motionScale?.scaleFactor == 0f) 0f else 1f - arrival.value
+                translate(-4f * gap, -3f * gap) {
+                    drawPath(retryFlick, if (enabled) ink.highlight else muted)
+                }
+                translate(2f * gap, 2f * gap) {
+                    if (enabled) {
+                        val shade = Brush.radialGradient(0f to ink.light, .5f to ink.body, 1f to ink.edge,
+                            center = Offset(27f + 6f * gap, 12f), radius = 30f)
+                        drawPath(retrySweep, shade)
+                    } else drawPath(retrySweep, muted)
                 }
             }
         }
