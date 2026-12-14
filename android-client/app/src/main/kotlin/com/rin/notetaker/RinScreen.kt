@@ -246,14 +246,14 @@ private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
         .semantics { paneTitle = "New note" }) {
         LectureHeading(title ?: "New note", lecture?.let(::date) ?: startedDate, folder, placeholder = title == null)
         Spacer(Modifier.height(16.dp))
+        if (body != null && transcript != null) {
+            RinTabs(listOf("Notes", "Transcript"), if (showNotes) 0 else 1, { showNotes = it == 0 })
+            Spacer(Modifier.height(12.dp))
+        }
         val work = lecture?.let { lectureWork(app, it, result) }
         if (lecture != null && work != null) {
             LectureStatus(app, lecture, work)
             if (body != null || transcript != null) Spacer(Modifier.height(12.dp))
-        }
-        if (body != null && transcript != null) {
-            RinTabs(listOf("Notes", "Transcript"), if (showNotes) 0 else 1, { showNotes = it == 0 })
-            Spacer(Modifier.height(12.dp))
         }
         if (body != null && (showNotes || transcript == null)) {
             SelectionContainer(Modifier.padding(bottom = 32.dp)) { NoteMarkdown(body) }
@@ -700,23 +700,24 @@ private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -
     var selection by remember(lecture.id) { mutableStateOf(TextFieldValue()) }
     var correcting by remember(lecture.id) { mutableStateOf<String?>(null) }
     val idle = app.busy.isBlank()
-    val hasContent = result != null && (result.notes.isNotBlank() || result.transcript.isNotBlank())
+    val hasNotes = !result?.notes.isNullOrBlank()
+    val hasTranscript = !result?.transcript.isNullOrBlank()
+    val hasContent = hasNotes || hasTranscript
+    val showTabs = hasNotes && hasTranscript
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
         LectureHeading(title(lecture, result ?: app.libraryContent[lecture.id]), date(lecture), lectureFolderName(app, lecture)) {
             onMenu(RinMenu.MoveLecture(lecture))
         }
+        Spacer(Modifier.height(16.dp))
+        if (showTabs) RinTabs(listOf("Notes", "Transcript"), if (transcript) 1 else 0, { transcript = it == 1 })
         if (work != null) {
-            Spacer(Modifier.height(16.dp))
+            if (showTabs) Spacer(Modifier.height(16.dp))
             LectureStatus(app, lecture, work)
+            if (hasContent && !showTabs) Spacer(Modifier.height(16.dp))
         } else if (!hasContent) {
-            Spacer(Modifier.height(16.dp))
             Text(if (lecture.submitted) "No notes available." else "Saved on device", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (result != null && hasContent) {
-            Spacer(Modifier.height(16.dp))
-            val hasNotes = result.notes.isNotBlank()
-            val hasTranscript = result.transcript.isNotBlank()
-            if (hasNotes && hasTranscript) RinTabs(listOf("Notes", "Transcript"), if (transcript) 1 else 0, { transcript = it == 1 })
             if (hasTranscript && (!hasNotes || transcript)) {
                 // Read-only but selectable: select a misheard word, then teach Rin its right spelling.
                 val text = result.transcript.ifBlank { "No transcript yet." }
