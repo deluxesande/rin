@@ -6,7 +6,7 @@ from pathlib import Path
 from subprocess import DEVNULL, SubprocessError, run
 
 from google.genai import errors
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import settings
 from services.ai import gemini
@@ -38,7 +38,16 @@ class PaperQuestion(BaseModel):
 
 
 class PaperExtraction(BaseModel):
-    questions: list[PaperQuestion] = Field(min_length=1, max_length=500)
+    # No max_length here: Gemini rejects a bounded array of bounded objects with 400 "too many states for serving".
+    # The cap is a validator, which stays out of the schema Gemini sees and still runs when its answer is parsed.
+    questions: list[PaperQuestion] = Field(min_length=1)
+
+    @field_validator("questions")
+    @classmethod
+    def cap_questions(cls, questions: list[PaperQuestion]) -> list[PaperQuestion]:
+        if len(questions) > settings.MAX_PAPER_QUESTIONS:
+            raise ValueError(f"A paper has at most {settings.MAX_PAPER_QUESTIONS} questions")
+        return questions
 
 
 def read_paper_markdown(pdf_path: Path) -> str:
