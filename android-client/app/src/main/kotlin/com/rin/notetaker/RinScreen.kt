@@ -760,10 +760,11 @@ private fun UnsentNote(app: MainActivity, lecture: Lecture) {
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(length?.takeIf { it > 0 }?.let { "${activityDuration(it)} recording, saved on this phone." } ?: "Saved on this phone.",
             style = MaterialTheme.typography.bodyLarge)
-        if (app.account == null) {
+        val guidance = unsentGuidance(app.account != null, app.uploadCourses(lecture).isNotEmpty(), app.failedUploadCourse(lecture) != null)
+        if (guidance == null) {
             Text("Sign in to send it to Rin and get notes.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             RinButton("Sign in", { app.accountOpen = true }, kind = RinButtonKind.Text)
-        } else Text("To get notes, open More actions at the top and send it to Rin.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        } else Text(guidance, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     }
 }
 
