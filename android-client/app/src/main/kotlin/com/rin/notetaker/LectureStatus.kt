@@ -43,7 +43,8 @@ internal fun processingStep(work: LectureWork, known: Boolean, transcriptComplet
 internal fun stepPosition(step: Int) = "Step ${step + 1} of ${processingSteps.size}"
 
 /** How alive the processing orb is: outline deformation, drift speed and warmth (0 grey, 1 Rin warm). */
-internal class OrbMotion(val energy: Float, val tempo: Float, val warmth: Float)
+/** [alive] is false while the stage is unknown: with no data behind it the orb holds still instead of implying work. */
+internal class OrbMotion(val energy: Float, val tempo: Float, val warmth: Float, val alive: Boolean = true)
 
 /**
  * Stage drives the orb's motion, from real signals only: upload is calm and slow, transcribing is the most active,
@@ -57,7 +58,7 @@ internal fun orbMotion(step: Int?, uploadFraction: Float?): OrbMotion = when (st
     }
     1 -> OrbMotion(energy = .34f, tempo = 1.35f, warmth = .4f)
     2 -> OrbMotion(energy = .12f, tempo = .55f, warmth = 1f)
-    else -> OrbMotion(energy = .05f, tempo = .5f, warmth = 0f)
+    else -> OrbMotion(energy = .05f, tempo = .5f, warmth = 0f, alive = false)
 }
 
 /** Bytes are handed to the network before the server confirms and finishes, so the arc stays short of full until then. */

@@ -55,6 +55,8 @@ class ProcessingStepTest {
     @Test fun `unknown state is calm and grey`() {
         val unknown = orbMotion(null, .8f)
         assertEquals(0f, unknown.warmth, 0f)
+        assertFalse("an unknown stage must not move", unknown.alive)
+        assertTrue(orbMotion(0, null).alive && orbMotion(1, null).alive && orbMotion(2, null).alive)
         assertTrue(unknown.energy <= orbMotion(0, null).energy)
     }
 

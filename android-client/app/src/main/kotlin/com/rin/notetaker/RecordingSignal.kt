@@ -126,7 +126,8 @@ private fun blend(from: OrbPalette, to: OrbPalette, t: Float) = OrbPalette(
  */
 @Composable
 internal fun ProcessingOrb(motion: OrbMotion, dark: Boolean, modifier: Modifier = Modifier) {
-    val moving = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f
+    // Still when animations are off, and also while the stage is unknown: motion must have data behind it.
+    val moving = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f && motion.alive
     val ease = tween<Float>(if (moving) 280 else 0, easing = CubicBezierEasing(.23f, 1f, .32f, 1f))
     val energy by animateFloatAsState(motion.energy, ease, label = "Orb energy")
     val tempo by animateFloatAsState(motion.tempo, ease, label = "Orb tempo")
