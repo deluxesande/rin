@@ -63,6 +63,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -386,42 +388,54 @@ private val uploadDark = ProcessingPalette(Color(0xFFFFE4AB), Color(0xFFFFCA78),
 private val processingLight = ProcessingPalette(Color(0xFFF1F1F1), Color(0xFFD7D7D7), Color(0xFFAEAEAE), Color(0xFF818181))
 private val processingDark = ProcessingPalette(Color(0xFFD4D4D4), Color(0xFFB0B0B0), Color(0xFF878787), Color(0xFF595959))
 
-/** The processing orb. [progress] is the real share of audio bytes sent, or null when nothing measurable is moving. */
+/**
+ * The processing orb, and nothing around it. A warm fill rises inside the sphere from the bottom as [level] (0 to 1, from
+ * real signals only) grows; the grey above it is the work still to come.
+ */
 @Composable
-internal fun RinProcessingMark(uploading: Boolean, progress: Float? = null, modifier: Modifier = Modifier) {
+internal fun RinProcessingMark(level: Float, stage: Int = 0, modifier: Modifier = Modifier) {
     val dark = rinDark()
-    val palette = if (uploading) {
-        if (dark) uploadDark else uploadLight
-    } else {
-        if (dark) processingDark else processingLight
-    }
+    val grey = if (dark) processingDark else processingLight
+    val warm = if (dark) uploadDark else uploadLight
     val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     val reduced = motionScale?.scaleFactor == 0f
-    val arrival = remember(uploading) { Animatable(0f) }
+    val arrival = remember { Animatable(0f) }
     LaunchedEffect(arrival) {
         if (reduced) arrival.snapTo(1f)
         else arrival.animateTo(1f, tween(480, easing = settle))
     }
-    // A slow breath says "still working"; it stops entirely when animations are off.
-    val breath = if (reduced) 0f else rememberInfiniteTransition(label = "Orb breath")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath").value
-    val sweep by animateFloatAsState(progress ?: 0f, tween(if (reduced) 0 else 200, easing = settle), label = "Upload arc")
+    // A slow breath marks each new stage, then rests after three cycles so a long wait never loops forever.
+    val breathing = remember(stage) { Animatable(0f) }
+    LaunchedEffect(stage, reduced) {
+        if (reduced) return@LaunchedEffect
+        repeat(3) {
+            breathing.animateTo(1f, tween(2400, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            breathing.animateTo(0f, tween(2400, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        }
+    }
+    val breath = if (reduced) 0f else breathing.value
+    val fill by animateFloatAsState(level.coerceIn(0f, 1f), tween(if (reduced) 0 else 280, easing = settle), label = "Orb level")
     Canvas(modifier.size(96.dp)) {
         val gathered = if (reduced) 1f else arrival.value
         val c = center
         val r = (20f + 3f * gathered).dp.toPx() * (1f + .03f * breath)
         val glowRadius = (46f - 8f * gathered).dp.toPx()
-        drawCircle(Brush.radialGradient(0f to palette.body.copy(alpha = .18f), 1f to Color.Transparent,
+        drawCircle(Brush.radialGradient(0f to grey.body.copy(alpha = .18f), 1f to Color.Transparent,
+            center = c, radius = glowRadius), glowRadius, c)
+        if (fill > 0f) drawCircle(Brush.radialGradient(0f to warm.body.copy(alpha = .22f * fill), 1f to Color.Transparent,
             center = c, radius = glowRadius), glowRadius, c)
         val lit = Offset(c.x - (.55f - .25f * gathered) * r, c.y - .34f * r)
-        drawCircle(Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
-            1f to palette.edge, center = lit, radius = 1.5f * r), r, c)
-        if (progress != null) {
-            val ring = 36.dp.toPx()
-            val box = Size(ring * 2, ring * 2)
-            val corner = Offset(c.x - ring, c.y - ring)
-            drawArc(palette.body.copy(alpha = .22f), 0f, 360f, false, corner, box, style = Stroke(2.dp.toPx()))
-            drawArc(if (dark) palette.light else palette.edge, -90f, 360f * sweep, false, corner, box, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+        fun sphere(palette: ProcessingPalette) = Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
+            1f to palette.edge, center = lit, radius = 1.5f * r)
+        drawCircle(sphere(grey), r, c)
+        if (fill > 0f) {
+            val surface = c.y + r - 2f * r * fill
+            val orb = androidx.compose.ui.graphics.Path().apply { addOval(androidx.compose.ui.geometry.Rect(c, r)) }
+            // Clipped to the sphere, so the orb stays the only shape: same shading, warm colour, below the level line.
+            clipPath(orb) {
+                clipRect(top = surface) { drawCircle(sphere(warm), r, c) }
+                drawLine(Color.White.copy(alpha = .5f), Offset(c.x - r, surface), Offset(c.x + r, surface), strokeWidth = 1.5.dp.toPx())
+            }
         }
     }
 }
@@ -475,7 +489,7 @@ private fun RinProcessSteps(current: Int) {
             val lit = index == current
             val done = index < current
             val dot by animateColorAsState(if (lit) colors.primary else if (done) colors.onSurfaceVariant else Color.Transparent, fade, label = "Step dot")
-            val ink by animateColorAsState(if (lit) colors.onSurface else if (done) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = .8f), fade, label = "Step text")
+            val ink by animateColorAsState(if (lit) colors.onSurface else if (done) colors.onSurfaceVariant else colors.onSurfaceVariant, fade, label = "Step text")
             val ring by animateColorAsState(if (done || lit) Color.Transparent else colors.outlineVariant, fade, label = "Step ring")
             val scale by animateFloatAsState(if (lit) 1.25f else 1f, tween(if (reduced) 0 else 240, easing = settle), label = "Step scale")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -490,16 +504,21 @@ private fun RinProcessSteps(current: Int) {
 }
 
 @Composable
-internal fun RinLectureStatus(work: LectureWork, transcriptComplete: Boolean, retry: (() -> Unit)?, enabled: Boolean, uploadProgress: Float? = null) {
-    val copy = lectureStatusCopy(work, transcriptComplete, retry != null)
-    val step = processingStep(work, transcriptComplete)
+internal fun RinLectureStatus(
+    work: LectureWork, known: Boolean, transcriptComplete: Boolean, hasTranscript: Boolean, retry: (() -> Unit)?, enabled: Boolean,
+    uploadProgress: Float? = null,
+) {
+    val copy = lectureStatusCopy(work, hasTranscript, retry != null, known)
+    val step = processingStep(work, known, transcriptComplete)
+    val working = work == LectureWork.Uploading || work == LectureWork.Processing
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (step != null) {
-            RinProcessingMark(uploading = work == LectureWork.Uploading, progress = uploadProgress.takeIf { work == LectureWork.Uploading })
+        if (working) {
+            RinProcessingMark(level = orbLevel(step, uploadProgress.takeIf { work == LectureWork.Uploading }), stage = step ?: -1)
         } else RinFailureMark(work)
-        Column(Modifier.widthIn(max = 320.dp).semantics(mergeDescendants = true) {
+        // One announcement per change: the step, then the headline and detail, read as a single live string.
+        Column(Modifier.widthIn(max = 320.dp).clearAndSetSemantics {
             liveRegion = LiveRegionMode.Polite
-            if (step != null) stateDescription = stepAnnouncement(step)
+            contentDescription = listOfNotNull(step?.let(::stepPosition), copy.heading, copy.detail).joinToString(". ")
         }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(copy.heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)

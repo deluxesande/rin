@@ -84,6 +84,9 @@ class MainActivity : ComponentActivity() {
     internal var uploadProgress by mutableStateOf<Float?>(null)
         private set
     private val failedUploads = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Lectures whose upload this app finished and the server accepted, so their first processing stage is known, not guessed. */
+    private val acceptedUploads = mutableStateListOf<String>()
+    internal fun processingKnown(lectureId: String) = lectureId in acceptedUploads
     internal var busy by mutableStateOf("")
         private set
     // One-time microphone choice. null means the tester has not picked yet, so the first recording asks.
@@ -512,7 +515,10 @@ class MainActivity : ComponentActivity() {
                     updated = updated.copy(remoteId = client.createLecture(course))
                     store.save(updated)
                 }
-                client.sendLecture(updated.remoteId, store.audio(updated.id)) { uploadProgress = it }
+                client.sendLecture(updated.remoteId, store.audio(updated.id)) { sent ->
+                    // Called on the IO thread; state is written on main, and never after this upload has ended.
+                    jobs.launch { if (uploadingLectureId == lecture.id) uploadProgress = displayedUploadFraction(sent) }
+                }
                 updated = updated.copy(submitted = true)
                 store.save(updated)
             }
@@ -527,6 +533,7 @@ class MainActivity : ComponentActivity() {
             throw error
         }
         failedUploads.remove(lecture.id)
+        if (lecture.id !in acceptedUploads) acceptedUploads += lecture.id
         if (course == INBOX) account = account?.let { user -> if (user.courses.any { it.id == INBOX }) user else user.copy(courses = user.courses + Course(INBOX, "Inbox")) }
         message = "Upload accepted. Rin is processing the lecture."
         watch(updated)

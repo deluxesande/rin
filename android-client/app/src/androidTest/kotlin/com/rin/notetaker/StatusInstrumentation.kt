@@ -82,9 +82,18 @@ class StatusInstrumentation : Instrumentation() {
             waitUntil { app.busy.isBlank() }
             SystemClock.sleep(4500) // Let the first status poll land before the fixture states take over.
             runOnMainSync { setFixtureState(app, "lectures", listOf(lecture)) }
+            // Unknown server state: no step is claimed until content has been read.
+            @Suppress("UNCHECKED_CAST")
+            val accepted = MainActivity::class.java.getDeclaredField("acceptedUploads").apply { isAccessible = true }.get(app) as MutableList<String>
+            check(accepted.contains(id)) { "The real upload should have been accepted" }
+            runOnMainSync { accepted.remove(id); setFixtureState(app, "content", emptyMap<String, LectureContent>()) }
+            awaitText("Checking your recording")
+            check(nodes("Step ").isEmpty()) { "No step may be claimed before the server state is known" }
+            capture("unknown")
+            runOnMainSync { accepted.add(id) }
             val stages = listOf(
-                Triple("transcribing", emptyMap<String, LectureContent>(), "Step 2 of 3, Transcribing"),
-                Triple("writing", mapOf(id to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true)), "Step 3 of 3, Writing notes"),
+                Triple("transcribing", emptyMap<String, LectureContent>(), "Step 2 of 3"),
+                Triple("writing", mapOf(id to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true)), "Step 3 of 3"),
             )
             for (theme in listOf(1, 2)) for ((name, content, announcement) in stages) {
                 runOnMainSync { setFixtureState(app, "themeMode", theme); setFixtureState(app, "content", content) }
@@ -92,14 +101,14 @@ class StatusInstrumentation : Instrumentation() {
                 check(nodes("Try again").isEmpty())
                 capture("stage-$name-$theme")
             }
-            // Render check only: an injected 40% shows the partial arc, which the quick real upload never lingers on.
+            // Render check only: an injected 90% shows the rising fill, which the quick real upload never lingers on.
             for (theme in listOf(1, 2)) {
                 runOnMainSync {
                     setFixtureState(app, "themeMode", theme); setFixtureState(app, "content", emptyMap<String, LectureContent>())
-                    setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .4f)
+                    setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .9f)
                 }
-                awaitText("Step 1 of 3, Uploading")
-                capture("arc-40-$theme")
+                awaitText("Step 1 of 3")
+                capture("level-$theme")
             }
             runOnMainSync { setFixtureState(app, "uploadProgress", null); setFixtureState(app, "uploadingLectureId", null) }
             runOnMainSync { setFixtureState(app, "themeMode", 2); setFixtureState(app, "content", mapOf(id to failed)) }
