@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
+from typing import BinaryIO
 
 import settings
 from minio.error import S3Error
@@ -49,7 +50,7 @@ def ready_question_source(paper_id: str, question_id: str, student_id: str) -> t
                          .join(Question, Question.paper_id == Paper.id)
                          .where(Paper.id == paper_id, Question.id == question_id, CourseUnit.owner_id == student_id,
                                 Job.status == "done")).one_or_none()
-    return tuple(row) if row is not None else None
+    return (row.object_key, row.content) if row is not None else None
 
 
 def exact_question_page(text: str, quote: str) -> int | None:
@@ -108,7 +109,7 @@ def render_source_page(key: str, page: int | None, *, quote: str | None = None) 
         _render_slots.release()
 
 
-def _run_pdf_tool(*command: str, stdout=subprocess.DEVNULL) -> None:
+def _run_pdf_tool(*command: str, stdout: int | BinaryIO = subprocess.DEVNULL) -> None:
     # Keep document parsing out of the API process and bound it before opening untrusted input.
     subprocess.run(["prlimit", "--as=536870912", "--cpu=6", f"--fsize={MAX_PREVIEW_BYTES}", "--", *command],
                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL, timeout=8, check=True,
