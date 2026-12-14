@@ -130,6 +130,26 @@ internal fun newCourseProblem(code: String, name: String): String? = when {
 
 internal class PaperEntry(val unitId: String, val paper: PaperRow)
 
+internal enum class PapersPage(val title: String) {
+    Overview("Papers"), Topics("Topics"), PastPapers("Past papers"),
+}
+
+internal class PapersPageContent(val topics: List<RankedTopic>, val papers: List<PaperEntry>)
+
+internal fun papersPageContent(units: List<UnitRevision>, page: PapersPage, course: String?): PapersPageContent {
+    val topics = when (page) {
+        PapersPage.PastPapers -> emptyList()
+        PapersPage.Overview -> topicsFor(units, course, limit = 2)
+        PapersPage.Topics -> topicsFor(units, course)
+    }
+    val papers = when (page) {
+        PapersPage.Topics -> emptyList()
+        PapersPage.Overview -> papersByYear(units, course).asSequence().flatMap { it.second }.take(2).toList()
+        PapersPage.PastPapers -> papersByYear(units, course).flatMap { it.second }
+    }
+    return PapersPageContent(topics, papers)
+}
+
 /** Papers of the chosen courses (all when [unitId] is null), grouped by year, newest year first. */
 internal fun papersByYear(units: List<UnitRevision>, unitId: String?): List<Pair<Int, List<PaperEntry>>> = units
     .filter { unitId == null || it.unitId == unitId }

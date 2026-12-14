@@ -125,6 +125,9 @@ internal fun RinScreen(app: MainActivity) {
         val newLecture = (newNote as? NewNoteSession.Saved)?.let { note -> app.lectures.firstOrNull { it.id == note.lectureId } }
         var listView by rememberSaveable { mutableStateOf(false) }
         var tab by rememberSaveable { mutableIntStateOf(0) }
+        var papersPage by rememberSaveable(app.account?.id) { mutableStateOf(PapersPage.Overview) }
+        var papersCourse by rememberSaveable(app.account?.id) { mutableStateOf<String?>(null) }
+        val papersListOpen = tab == NAV_PAPERS && papersPage != PapersPage.Overview
         var activityDay by rememberSaveable { mutableStateOf<Long?>(null) }
         var activityYear by rememberSaveable { mutableStateOf<Int?>(null) }
         val openActivity = { tab = NAV_ACTIVITY; activityDay = null; activityYear = null }
@@ -148,10 +151,11 @@ internal fun RinScreen(app: MainActivity) {
                 app.paperAddOpen -> app.closeAddPaper()
                 app.settingsOpen -> app.settingsOpen = false
                 app.currentCourse != null -> app.currentCourse = null
+                papersListOpen -> papersPage = PapersPage.Overview
                 tab != NAV_HOME -> tab = NAV_HOME
             }
         }
-        val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || app.settingsOpen || app.openTopic != null || app.openPaper != null || app.paperAddOpen
+        val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || app.settingsOpen || app.openTopic != null || app.openPaper != null || app.paperAddOpen || papersListOpen
         val goBack = { if (recording != null) app.stopRecording() else back() }
         BackHandler(subpage || newNote != null || recording != null || tab != NAV_HOME) {
             goBack()
@@ -169,11 +173,16 @@ internal fun RinScreen(app: MainActivity) {
                     app.settingsOpen -> "Settings"
                     app.openTopic != null -> "Topic"
                     app.openPaper != null -> "Paper questions"
+                    papersListOpen -> papersPage.title
                     else -> app.currentCourse?.name.orEmpty()
                 }, if (subpage && recording == null) back else null) {
                     if (recording == null && moving == null && !app.accountOpen && !app.settingsOpen && app.openTopic == null && app.openPaper == null && !app.paperAddOpen) {
-                        val target = if (selected != null) RinMenu.ForLecture(selected) else app.currentCourse?.let { RinMenu.ForFolder(it) }
-                        if (target != null) RinIconButton("more", "More actions", { menu = target })
+                        if (papersListOpen && papersPage == PapersPage.PastPapers && app.account != null) {
+                            RinIconButton("add", "Add paper", app::openAddPaper, size = 48.dp)
+                        } else {
+                            val target = if (selected != null) RinMenu.ForLecture(selected) else app.currentCourse?.let { RinMenu.ForFolder(it) }
+                            if (target != null) RinIconButton("more", "More actions", { menu = target })
+                        }
                     }
                 }
             },
@@ -195,6 +204,7 @@ internal fun RinScreen(app: MainActivity) {
                     app.closeTopic()
                     app.closePaper()
                     app.closeAddPaper()
+                    papersPage = PapersPage.Overview
                     tab = destination
                 }
             },
@@ -218,7 +228,9 @@ internal fun RinScreen(app: MainActivity) {
                             app.openPaper != null -> PaperQuestionsView(app)
                             else -> when (tab) {
                                 NAV_HOME -> HomeView(app, openActivity, openSettings)
-                                NAV_PAPERS -> PapersView(app, openSettings)
+                                NAV_PAPERS -> key(papersPage) {
+                                    PapersView(app, papersPage, papersCourse, { papersCourse = it }, { papersPage = it }, openSettings)
+                                }
                                 NAV_ACTIVITY -> ActivityScreen(app, activityDay, activityYear, { activityDay = it }) {
                                     activityYear = it
                                     activityDay = null

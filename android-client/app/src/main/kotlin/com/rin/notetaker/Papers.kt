@@ -1,12 +1,9 @@
 package com.rin.notetaker
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,25 +54,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 
-private val papersSegments = listOf("Topics", "Papers")
-
 /** A course folder that can hold papers: a server unit, not the Inbox or a local folder. */
 private fun paperCourses(app: MainActivity): List<Course> = app.account?.courses.orEmpty().filter { it.id != INBOX }
 
-/**
- * Papers, led by topics. Topics (ranked, across every course folder) and Papers (by year, with state) are two segments;
- * the course chips filter both. Ready rows open either a topic's questions or one paper's questions.
- * until the server can return a paper's questions.
- */
 @Composable
-internal fun PapersView(app: MainActivity, onSettings: () -> Unit) {
+internal fun PapersView(app: MainActivity, page: PapersPage, courseId: String?, onCourse: (String?) -> Unit,
+                        onPage: (PapersPage) -> Unit, onSettings: () -> Unit) {
     LaunchedEffect(app.account?.id) { app.loadHome() }
-    var segment by rememberSaveable { mutableIntStateOf(0) }
-    var filter by rememberSaveable { mutableStateOf<String?>(null) }
-    var folderId by rememberSaveable { mutableStateOf<String?>(null) }
     val courses = paperCourses(app)
-    val folder = courses.firstOrNull { it.id == folderId }
-    BackHandler(segment == 1 && folder != null) { folderId = null }
+    val filter = courseId?.takeIf { id -> courses.any { it.id == id } }
     val data = app.home
     val reading = (data?.papersWorking ?: 0) > 0
     LaunchedEffect(reading) {
@@ -85,7 +71,7 @@ internal fun PapersView(app: MainActivity, onSettings: () -> Unit) {
         while ((app.home?.papersWorking ?: 0) > 0 && android.os.SystemClock.elapsedRealtime() < until) { delay(PAPER_POLL_MS); app.loadHome(force = true) }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (page == PapersPage.Overview) Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Papers", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
             if (app.account != null) RinIconButton("add", "Add paper", app::openAddPaper, size = 48.dp)
             RinProfileMenu(app.account?.name, { app.accountOpen = true }, onSettings)
@@ -102,25 +88,36 @@ internal fun PapersView(app: MainActivity, onSettings: () -> Unit) {
                 RinButton("Add a paper", app::openAddPaper, kind = RinButtonKind.Soft)
             }
             else -> {
-                if (segment == 0 && courses.size > 1) CourseChips(courses, filter) { filter = it }
-                RinSegments(papersSegments, segment, { segment = it; folderId = null })
+                if (courses.size > 1) CourseChips(courses, filter, onCourse)
                 if (data.partial) Text("Some courses didn’t load, so this may be incomplete.", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (segment == 0) TopicList(app, data, filter, courses.size > 1)
-                else key(folder?.id) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (folder != null) RinIconButton("back", "Back to paper folders", { folderId = null }, size = 48.dp)
-                            Text(folder?.name ?: "Folders", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                            RinViewToggle(app.papersListView, app::setPapersLayout)
-                        }
-                        if (folder == null) PaperFolders(app, courses, data) { folderId = it.id }
-                        else PaperList(app, data, folder.id)
+                if (filter != null && data.units.none { it.unitId == filter }) {
+                    PapersNote(null, "This course didn’t load.") { RinButton("Try again", { app.loadHome(force = true) }, kind = RinButtonKind.Text) }
+                } else {
+                    val showCourse = filter == null && courses.size > 1
+                    val visible = remember(data, page, filter) { papersPageContent(data.units, page, filter) }
+                    if (page != PapersPage.PastPapers) {
+                        if (page == PapersPage.Overview) PapersPreviewHeading(PapersPage.Topics, onPage)
+                        TopicList(app, visible.topics, showCourse)
+                    }
+                    if (page != PapersPage.Topics) {
+                        if (page == PapersPage.Overview) PapersPreviewHeading(PapersPage.PastPapers, onPage)
+                        PaperList(app, visible.papers, showCourse, showRetry = page == PapersPage.PastPapers)
                     }
                 }
             }
         }
         Spacer(Modifier.height(NAV_CLEARANCE))
+    }
+}
+
+@Composable
+private fun PapersPreviewHeading(page: PapersPage, onOpen: (PapersPage) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(page.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold)
+        RinButton("See all", { onOpen(page) }, Modifier.semantics { contentDescription = "See all ${page.title.lowercase()}" },
+            kind = RinButtonKind.Text)
     }
 }
 
@@ -156,9 +153,8 @@ private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TopicList(app: MainActivity, data: HomeData, filter: String?, showCourse: Boolean) {
+private fun TopicList(app: MainActivity, ranked: List<RankedTopic>, showCourse: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val ranked = remember(data, filter) { topicsFor(data.units, filter) }
     if (ranked.isEmpty()) {
         PapersNote(null, "No topics yet. They appear once a past paper has been read.")
         return
@@ -180,84 +176,22 @@ internal fun Modifier.folderPressScale(source: MutableInteractionSource): Modifi
 }
 
 @Composable
-private fun Modifier.paperArrival(index: Int): Modifier {
-    val reduced = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
-    val progress = remember { Animatable(if (reduced) 1f else 0f) }
-    LaunchedEffect(reduced) {
-        if (reduced) progress.snapTo(1f)
-        else progress.animateTo(1f, tween(220, delayMillis = index.coerceAtMost(5) * 45))
-    }
-    return graphicsLayer { alpha = progress.value; translationY = 8.dp.toPx() * (1f - progress.value) }
-}
-
-@Composable
-private fun PaperFolders(app: MainActivity, courses: List<Course>, data: HomeData, onOpen: (Course) -> Unit) {
-    val units = remember(data) { data.units.associateBy { it.unitId } }
-    if (app.papersListView) courses.forEach { course ->
-        val papers = units[course.id]?.papers
-        RinListRow("folder", course.name, paperCount(papers)) { onOpen(course) }
-    } else PaperGrid(courses) { course, cell ->
-        val papers = units[course.id]?.papers
-        val top = papers?.firstOrNull()
-        FolderCard(course.name, paperCount(papers), cell, app.folderTint(course), hasPages = top != null,
-            pressScale = true, open = { onOpen(course) }) { page ->
-            if (top != null) ExamPage(top, page, compact = true)
-        }
-    }
-}
-
-private fun paperCount(papers: List<PaperRow>?): String = when (papers?.size) {
-    null -> "Paper count unavailable"
-    1 -> "1 paper"
-    else -> "${papers.size} papers"
-}
-
-@Composable
-private fun <T> PaperGrid(items: List<T>, content: @Composable (T, Modifier) -> Unit) {
-    items.chunked(2).forEachIndexed { rowIndex, row ->
-        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            row.forEachIndexed { column, item -> content(item, Modifier.weight(1f).paperArrival(rowIndex * 2 + column)) }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun PaperList(app: MainActivity, data: HomeData, unit: String) {
-    val papers = remember(data, unit) { papersByYear(data.units, unit).flatMap { it.second }.map { it.paper } }
+private fun PaperList(app: MainActivity, papers: List<PaperEntry>, showCourse: Boolean, showRetry: Boolean) {
     if (papers.isEmpty()) {
-        PapersNote(null, if (data.units.none { it.unitId == unit }) "This course’s papers didn’t load." else "No past papers yet. Use Add paper to send one.")
+        PapersNote(null, "No past papers yet. Use Add paper to send one.")
         return
     }
-    if (app.papersListView) papers.forEachIndexed { index, paper ->
+    papers.forEachIndexed { index, entry ->
         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        PaperRow(paper, paper.year.takeIf { it > 0 }?.toString(), app)
-    } else PaperGrid(papers) { paper, cell ->
-        Column(cell) {
-            ExamPage(paper, Modifier.fillMaxWidth().paperQuestionsLink(paper, app))
-            PaperRetryButton(paper, app)
-        }
+        val subtitle = listOfNotNull(entry.unitId.takeIf { showCourse }, entry.paper.year.takeIf { it > 0 }?.toString())
+            .joinToString(" · ").ifBlank { null }
+        PaperRow(entry.paper, subtitle, app, showRetry)
     }
 }
 
 private fun Modifier.paperQuestionsLink(paper: PaperRow, app: MainActivity): Modifier =
     if (paperState(paper.status) == PaperState.Ready) clickable(role = Role.Button, onClickLabel = "Open paper questions") { app.showPaper(paper) }
     else this
-
-@Composable
-private fun ExamPage(paper: PaperRow, modifier: Modifier, compact: Boolean = false) {
-    val state = paperState(paper.status)
-    val caption = listOfNotNull(paper.year.takeIf { it > 0 }?.toString(), state.label.takeUnless { state == PaperState.Ready }).joinToString(" · ")
-    PaperPreview(paper.title.ifBlank { "Past paper" }, paper.preview.takeIf { state == PaperState.Ready }.orEmpty(), caption,
-        if (compact) modifier else modifier.heightIn(min = 152.dp), compact = compact, plain = true) {
-        if (state == PaperState.Reading || paper.status == "queued") {
-            ProcessingOrb(orbMotion(null, null), rinDark(), Modifier.size(24.dp), radiusDp = 5f)
-        } else {
-            val failed = state == PaperState.Failed || state == PaperState.Unfinished
-            Glyph(if (failed) "documentError" else "paper", tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
-        }
-    }
-}
 
 /** A topic: a quiet tile, its name, and a plain reason line. Opens that topic's questions. */
 @Composable
@@ -283,7 +217,7 @@ internal fun TopicRow(item: RankedTopic, showCourse: Boolean, onOpen: () -> Unit
  * (extraction reports no stage); a failed one keeps its glyph tinted as an error. Ready papers say nothing extra.
  */
 @Composable
-internal fun PaperRow(paper: PaperRow, course: String?, app: MainActivity) {
+internal fun PaperRow(paper: PaperRow, subtitle: String?, app: MainActivity, showRetry: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val state = paperState(paper.status)
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).paperQuestionsLink(paper, app).padding(vertical = 10.dp).semantics(mergeDescendants = true) {},
@@ -294,12 +228,11 @@ internal fun PaperRow(paper: PaperRow, course: String?, app: MainActivity) {
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(paper.title.ifBlank { "Past paper" }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (course != null || state != PaperState.Ready) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (course != null) Text(course, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.primary, maxLines = 1)
-                if (state != PaperState.Ready) Text(state.label, style = MaterialTheme.typography.labelMedium, color = if (state == PaperState.Failed) colors.error else colors.onSurfaceVariant)
-            }
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            if (state != PaperState.Ready) Text(state.label, style = MaterialTheme.typography.labelMedium,
+                color = if (state == PaperState.Failed) colors.error else colors.onSurfaceVariant)
         }
-        PaperRetryButton(paper, app)
+        if (showRetry) PaperRetryButton(paper, app)
     }
 }
 

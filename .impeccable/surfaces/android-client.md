@@ -17,7 +17,7 @@ Mode: Operate. Scope: Android phone only.
 
 **STORY:** Record offline, save visibly, sign in and choose a course to send, then read notes or transcript. Never present a queued upload as a finished document.
 
-**FIRST VIEWPORT:** App bar and account, Library heading, search, course folders in two columns, then recent lecture pages. The icon-only recorder stays reachable at bottom center.
+**FIRST VIEWPORT:** App bar and account, Library heading, search, course folders in two columns, then recent lecture pages. The icon-only recorder stays reachable at bottom center. On Papers, show Add paper beside the heading, then course chips and short Topics and Past papers previews. See all opens a separate list without changing the course filter.
 
 **FORM:** seed: none (pinned) — “this is the UI I want” (Quiet.md clip). Opening a folder replaces the desktop tree with a phone screen.
 

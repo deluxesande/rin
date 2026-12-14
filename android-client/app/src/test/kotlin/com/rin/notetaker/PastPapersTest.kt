@@ -20,6 +20,24 @@ class PastPapersTest {
         assertEquals(4, rankTopics(listOf(a, b), 3).first().papersInUnit)
     }
 
+    @Test fun `overview previews both lists and a dedicated page uses the same course scope`() {
+        val units = listOf(
+            UnitRevision("A", List(3) { topic("a$it", "A", .5, 1) },
+                List(3) { PaperRow("a$it", 2025 - it, "Paper $it", if (it == 0) "failed" else "done") }),
+            UnitRevision("B", listOf(topic("b", "B", .9, 1)), listOf(PaperRow("b", 2026, "Newer", "done"))),
+        )
+        val preview = papersPageContent(units, PapersPage.Overview, "A")
+        val topics = papersPageContent(units, PapersPage.Topics, "A")
+        val papers = papersPageContent(units, PapersPage.PastPapers, "A")
+        assertEquals(listOf("a0", "a1"), preview.topics.map { it.topic.id })
+        assertEquals(listOf("a0", "a1"), preview.papers.map { it.paper.id })
+        assertEquals(listOf("a0", "a1", "a2"), topics.topics.map { it.topic.id })
+        assertEquals(listOf("a0", "a1", "a2"), papers.papers.map { it.paper.id })
+        assertEquals("failed", papers.papers.first().paper.status)
+        assertTrue(topics.papers.isEmpty() && papers.topics.isEmpty())
+        assertEquals("b", papersPageContent(units, PapersPage.Overview, null).papers.first().paper.id)
+    }
+
     @Test fun `reason line uses only real counts`() {
         assertEquals("in 4 of 5 papers · 2 lecturer hints", revisionReason(RankedTopic(topic("t", "U", .8, 4, hints = 2), 5)))
         assertEquals("in 1 of 1 paper · 1 lecturer hint", revisionReason(RankedTopic(topic("t", "U", .8, 1, hints = 1), 1)))
