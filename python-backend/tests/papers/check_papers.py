@@ -101,6 +101,10 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
     response = client.post("/papers", json=body, headers=headers)
     assert response.status_code == 201, response.text
     created = response.json()
+    question_path = f"/papers/{created['paper_id']}/questions"
+    assert client.get(question_path).status_code == 401
+    assert client.get(question_path, headers=other).status_code == 404
+    assert client.get(question_path, headers=headers).status_code == 409
     key = created["upload"]["fields"]["key"]
     assert key == f"papers/{created['job_id']}.pdf"
     policy = json.loads(base64.b64decode(created["upload"]["fields"]["policy"]))
@@ -175,6 +179,11 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
         assert trees["lecturer_hint_count"] == 10 and abs(trees["likely_score"] - 0.975) < 1e-9
         detail = client.get(f"/topics/{trees['id']}", headers=headers).json()
         assert [q["year"] for q in detail["questions"]] == [YEAR, YEAR, YEAR - 9]
+        questions = client.get(question_path, headers=headers).json()["questions"]
+        assert [q["number"] for q in questions] == ["1a", "1b", "2"]
+        assert {q["paper_id"] for q in questions} == {created["paper_id"]}
+        assert client.get(f"{question_path}?limit=1&offset=1", headers=headers).json()["questions"] == questions[1:2]
+        assert client.get(question_path, headers=other).status_code == 404
 
         # 3. Bad PDFs and failed embedding calls fail the job and retain its PDF.
         with connection() as db:

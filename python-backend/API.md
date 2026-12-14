@@ -317,6 +317,11 @@ Returns an array of `{id, year, title, created_at, job_id, status}`, newest year
 `limit` defaults to 50 (1–100); `offset` defaults to 0 (nonnegative).
 Status is `uploading`, `queued`, `processing`, `done` or `failed` (null only if the paper has no job).
 
+### `GET /papers/{paper_id}/questions`
+
+Returns `{id, unit_id, title, year, status, questions}` for one ready paper. `questions` uses the topic detail question fields, ordered by printed number and ID. `limit` defaults to 100 (1–100); `offset` defaults to 0.
+Access follows the caller's course scope (currently course ownership); unknown or out-of-scope papers return `404`, and papers not ready return `409`.
+
 ### `GET /topics?unit_id=CSC%202101`
 
 Returns an array of `{id, name, description, frequency, likely_score, lecturer_hint_count, question_count}`,
