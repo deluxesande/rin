@@ -17,7 +17,7 @@ TASK = re.compile(
 # The number must not continue as a table figure ("Total 1,050").
 TOTAL = re.compile(r"\btotal(?:\s+marks?)?\s*[:=(]?\s*(\d+)(?![\d,]|\.\d)", re.I)
 # The model may echo the printed label ("QUESTION ONE a") instead of "1a", so words map to digits too.
-LEADING = re.compile(r"(?:(?:task|question|section|q)\s*\.?\s*)?(\d+|[a-z]+)\b", re.I)
+LEADING = re.compile(r"(?:(?:task|question|section|q)\s*\.?\s*)?(\d+|[a-z]+\b)", re.I)
 
 
 class Marks(StrEnum):
@@ -34,14 +34,10 @@ def stated_totals(text: str) -> tuple[int | None, dict[str, int]]:
 
 def task_key(number: str) -> str | None:
     # "2b" -> "2", "QUESTION ONE a" -> "1", "Task 3(ii)" -> "3"; None when no task can be read.
-    text = number.strip()
-    lead = re.match(r"\d+", text)
-    if lead:
-        return lead.group()
-    named = LEADING.match(text)
-    if not named:
+    lead = LEADING.match(number.strip())
+    if not lead:
         return None
-    word = named.group(1).lower()
+    word = lead.group(1).lower()
     return word if word.isdigit() else WORDS.get(word)
 
 
@@ -53,10 +49,16 @@ def check_marks(text: str, questions: list[tuple[str, int]]) -> Marks:
     if total is not None and sum(marks for _, marks in questions) != total:
         return Marks.FAILED
     sums: dict[str, int] = {}
+    unmapped = 0  # marks on labels that name no task
     for number, marks in questions:
         task = task_key(number)
-        if task:
+        if task is None:
+            unmapped += marks
+        else:
             sums[task] = sums.get(task, 0) + marks
+    # A label that names no task could hide marks that belong to a stated task, so it cannot pass the per-task check.
+    if unmapped and tasks:
+        return Marks.FAILED
     if any(sums.get(task, 0) != stated for task, stated in tasks.items()):
         return Marks.FAILED
     return Marks.PASSED

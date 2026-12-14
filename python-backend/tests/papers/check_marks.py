@@ -49,4 +49,7 @@ assert (
 assert check_marks(BRACKETS, [("QUESTION ONE a", 10), ("QUESTION ONE b", 20), ("Question TWO a", 20)]) == Marks.PASSED
 assert check_marks(BRACKETS, [("QUESTION ONE a", 10), ("QUESTION ONE b", 10), ("Question TWO a", 20)]) == Marks.FAILED
 assert check_marks(BRACKETS, [("1(i)", 10), ("1(ii)", 20), ("Task 2(a)", 20)]) == Marks.PASSED
+# 10. A label naming no task cannot pass the per-task check, but is harmless when only a paper total is stated.
+assert check_marks(BRACKETS, [("1a", 10), ("1b", 20), ("2a", 10), ("???", 10)]) == Marks.FAILED
+assert check_marks("Total marks: 30", [("1", 10), ("???", 20)]) == Marks.PASSED
 print("ok: marks check passes, fires on both directions, reports unavailable")
