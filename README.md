@@ -92,6 +92,7 @@ Backend checks run with `sh tests/run_all.sh` from `python-backend/`. Android em
 - Product purpose, users, and evaluation. [Product](PRODUCT.md)
 - Terms used in the project. [Glossary](GLOSSARY.md)
 - Final-year project proposal. [Proposal](docs/final-year-project.md)
+- Local OCR pilot for digital PDFs and photographed papers. [Paper OCR pilot](docs/paper-ocr-pilot.md)
 
 ## Background
 
