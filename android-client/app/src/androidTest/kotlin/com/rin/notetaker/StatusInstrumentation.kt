@@ -61,7 +61,7 @@ class StatusInstrumentation : Instrumentation() {
             if (options.getString("reduced") == "true") {
                 // Reduced motion: the processing mark must hold still (no breathing) between two captures.
                 runOnMainSync { setFixtureState(app, "uploadingLectureId", id) }
-                awaitText("Sending your recording")
+                awaitText("Getting it safely over")
                 capture("reduced-a"); SystemClock.sleep(700); capture("reduced-b")
                 finish(Activity.RESULT_OK, result)
                 return
@@ -76,13 +76,15 @@ class StatusInstrumentation : Instrumentation() {
                 for (theme in listOf(1, 2)) {
                     runOnMainSync { setFixtureState(app, "themeMode", theme); accepted.remove(id); setFixtureState(app, "uploadingLectureId", null)
                         setFixtureState(app, "content", emptyMap<String, LectureContent>()) }
-                    awaitText("Checking your recording"); SystemClock.sleep(hold)
+                    val shots = options.getString("shots") == "true"
+                    awaitText("Checking in on it"); SystemClock.sleep(hold); if (shots) capture("proc-$theme-1-unknown")
                     runOnMainSync { setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .5f) }
-                    awaitText("Step 1 of 3"); SystemClock.sleep(hold)
+                    awaitText("Getting it safely over"); SystemClock.sleep(hold); if (shots) capture("proc-$theme-2-upload")
+                    if (shots) { SystemClock.sleep(14000); awaitText("Still sending"); capture("proc-$theme-3-upload-stalled") } // no new bytes for 15 s
                     runOnMainSync { setFixtureState(app, "uploadProgress", null); setFixtureState(app, "uploadingLectureId", null); accepted.add(id) }
-                    awaitText("Step 2 of 3"); SystemClock.sleep(hold)
+                    awaitText("Listening back to every word"); SystemClock.sleep(hold); if (shots) capture("proc-$theme-4-transcribing")
                     runOnMainSync { setFixtureState(app, "content", mapOf(id to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true))) }
-                    awaitText("Step 3 of 3"); SystemClock.sleep(hold)
+                    awaitText("Pulling it together"); SystemClock.sleep(hold); if (shots) capture("proc-$theme-5-writing")
                 }
                 finish(Activity.RESULT_OK, result)
                 return
@@ -108,13 +110,13 @@ class StatusInstrumentation : Instrumentation() {
             val accepted = MainActivity::class.java.getDeclaredField("acceptedUploads").apply { isAccessible = true }.get(app) as MutableList<String>
             check(accepted.contains(id)) { "The real upload should have been accepted" }
             runOnMainSync { accepted.remove(id); setFixtureState(app, "content", emptyMap<String, LectureContent>()) }
-            awaitText("Checking your recording")
-            check(nodes("Step ").isEmpty()) { "No step may be claimed before the server state is known" }
+            awaitText("Checking in on it")
+            check(nodes("Getting it safely").isEmpty() && nodes("Listening back").isEmpty() && nodes("Pulling it").isEmpty()) { "No stage may be claimed before the server state is known" }
             capture("unknown")
             runOnMainSync { accepted.add(id) }
             val stages = listOf(
-                Triple("transcribing", emptyMap<String, LectureContent>(), "Step 2 of 3"),
-                Triple("writing", mapOf(id to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true)), "Step 3 of 3"),
+                Triple("transcribing", emptyMap<String, LectureContent>(), "Listening back to every word"),
+                Triple("writing", mapOf(id to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true)), "Pulling it together"),
             )
             for (theme in listOf(1, 2)) for ((name, content, announcement) in stages) {
                 runOnMainSync { setFixtureState(app, "themeMode", theme); setFixtureState(app, "content", content) }
@@ -128,7 +130,7 @@ class StatusInstrumentation : Instrumentation() {
                     setFixtureState(app, "themeMode", theme); setFixtureState(app, "content", emptyMap<String, LectureContent>())
                     setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .5f)
                 }
-                awaitText("Step 1 of 3")
+                awaitText("Getting it safely over")
                 capture("upload-$theme")
             }
             runOnMainSync { setFixtureState(app, "uploadProgress", null); setFixtureState(app, "uploadingLectureId", null) }
@@ -210,11 +212,11 @@ class StatusInstrumentation : Instrumentation() {
                 setFixtureState(app, "content", emptyMap<String, LectureContent>())
                 setFixtureState(app, "uploadingLectureId", id)
             }
-            awaitText("Sending your recording")
+            awaitText("Getting it safely over")
             check(nodes("Try again").isEmpty())
             capture("uploading")
             runOnMainSync { setFixtureState(app, "uploadingLectureId", null) }
-            awaitText("Transcribing your recording")
+            awaitText("Listening back to every word")
             check(nodes("Try again").isEmpty())
             capture("transcribing")
             runOnMainSync {
@@ -228,7 +230,7 @@ class StatusInstrumentation : Instrumentation() {
             val bounds = android.graphics.Rect().also { checkNotNull(target) { "Try again has no clickable target" }.getBoundsInScreen(it) }
             check(bounds.height() >= 48 * targetContext.resources.displayMetrics.density - 1) { "Try again must be a 48 dp target" }
             uiAutomation.executeShellCommand("input tap ${bounds.centerX()} ${bounds.centerY()}").close()
-            awaitText("Making your notes")
+            awaitText("Pulling it together")
             SystemClock.sleep(5000) // Cross the old watcher's first poll while /finish is still delayed.
             check(app.content[id]?.status == "queued")
             check(nodes("Try again").isEmpty())

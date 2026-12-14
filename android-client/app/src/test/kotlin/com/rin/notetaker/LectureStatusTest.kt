@@ -5,8 +5,8 @@ import org.junit.Test
 
 class LectureStatusTest {
     @Test fun `processing distinguishes transcription from notes`() {
-        assertEquals("Transcribing your recording", lectureStatusCopy(LectureWork.Processing, false, false).heading)
-        assertEquals("Making your notes", lectureStatusCopy(LectureWork.Processing, true, false).heading)
+        assertEquals("Listening back to every word", lectureStatusCopy(LectureWork.Processing, false, false).heading)
+        assertEquals("Pulling it together", lectureStatusCopy(LectureWork.Processing, true, false).heading)
     }
 
     @Test fun `upload failure explains the local copy and recovery`() {

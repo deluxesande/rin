@@ -12,7 +12,7 @@ class ProcessingStepTest {
 
     @Test fun `no step is lit until the server state is known`() {
         assertNull(processingStep(LectureWork.Processing, known = false, transcriptComplete = false))
-        assertEquals("Checking your recording", lectureStatusCopy(LectureWork.Processing, false, false, known = false).heading)
+        assertEquals("Checking in on it", lectureStatusCopy(LectureWork.Processing, false, false, known = false).heading)
     }
 
     @Test fun `failures have no step`() {
@@ -21,9 +21,26 @@ class ProcessingStepTest {
         }
     }
 
-    @Test fun `announcement names the step and the total`() {
-        assertEquals("Step 2 of 3", stepPosition(1))
-        assertEquals("Step 3 of 3", stepPosition(2))
+    @Test fun `the line follows the real stage in plain words`() {
+        assertEquals("Getting it safely over", processingLine(0, false))
+        assertEquals("Listening back to every word", processingLine(1, false))
+        assertEquals("Pulling it together", processingLine(2, false))
+        assertEquals("Checking in on it", processingLine(null, false))
+        for (step in listOf(0, 1, 2, null)) for (stalled in listOf(false, true)) {
+            val line = processingLine(step, stalled)
+            assertTrue("one short line: $line", line.length <= 40)
+            assertFalse(line.contains("Step", ignoreCase = true))
+        }
+    }
+
+    @Test fun `a stalled known stage reassures instead of implying progress`() {
+        for (step in 0..2) {
+            assertNotEquals(processingLine(step, false), processingLine(step, true))
+            assertNotNull(stallAfterMs(step))
+        }
+        assertNull("no stall copy without a known stage", stallAfterMs(null))
+        assertTrue(stallAfterMs(0)!! < stallAfterMs(2)!! && stallAfterMs(2)!! < stallAfterMs(1)!!)
+        assertEquals("Still going, this one’s long", processingLine(1, true))
     }
 
     @Test fun `upload progress stays short of full until the server accepts`() {

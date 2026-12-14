@@ -20,7 +20,9 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -134,17 +136,27 @@ internal fun ProcessingOrb(motion: OrbMotion, dark: Boolean, modifier: Modifier 
     val warmth by animateFloatAsState(motion.warmth, ease, label = "Orb warmth")
     var phase by remember { mutableFloatStateOf(0f) }
     val tempoNow by rememberUpdatedState(tempo)
-    LaunchedEffect(moving) {
+    // Each known stage gets three slow breaths and a matching drift, then the orb rests in its shape and warmth until the next stage.
+    val breathing = remember(motion.stage) { Animatable(0f) }
+    LaunchedEffect(motion.stage, moving) {
         if (!moving) { phase = 0f; return@LaunchedEffect }
-        var last = withFrameNanos { it }
-        while (true) {
-            val now = withFrameNanos { it }
-            phase = (phase + (now - last) / 1e9f * (2 * PI.toFloat() / 6f) * tempoNow) % (2 * PI.toFloat())
-            last = now
+        val end = withFrameNanos { it } + ORB_BREATH_CYCLES * 2L * ORB_BREATH_MS * 1_000_000L
+        coroutineScope {
+            launch {
+                repeat(ORB_BREATH_CYCLES) {
+                    breathing.animateTo(1f, tween(ORB_BREATH_MS, easing = FastOutSlowInEasing))
+                    breathing.animateTo(0f, tween(ORB_BREATH_MS, easing = FastOutSlowInEasing))
+                }
+            }
+            var last = withFrameNanos { it }
+            while (last < end) {
+                val now = withFrameNanos { it }
+                phase = (phase + (now - last) / 1e9f * (2 * PI.toFloat() / 6f) * tempoNow) % (2 * PI.toFloat())
+                last = now
+            }
         }
     }
-    val breath by rememberInfiniteTransition(label = "Orb life")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
+    val breath = if (moving) breathing.value else 0f
     val steps = (warmth * 20f).roundToInt()
     val palette = remember(steps, dark) {
         blend(if (dark) greyDarkOrb else greyLightOrb, if (dark) warmDarkOrb else warmPalette, steps / 20f)

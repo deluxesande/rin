@@ -8,14 +8,9 @@ internal data class LectureStatusCopy(val heading: String, val detail: String)
 
 /** [transcriptComplete] means readable transcript text exists; [known] means the phone has actually seen or caused the server state. */
 internal fun lectureStatusCopy(work: LectureWork, transcriptComplete: Boolean, canRetry: Boolean, known: Boolean = true): LectureStatusCopy = when (work) {
-    LectureWork.Uploading -> LectureStatusCopy("Sending your recording", "A copy stays on this phone while Rin uploads it.")
-    LectureWork.Processing -> if (!known) {
-        LectureStatusCopy("Checking your recording", "Your recording is saved on this phone. Rin is checking where it is in processing.")
-    } else if (transcriptComplete) {
-        LectureStatusCopy("Making your notes", "Your transcript is available. Rin is turning it into notes.")
-    } else {
-        LectureStatusCopy("Transcribing your recording", "Your recording is saved on this phone. The transcript will appear when it’s ready.")
-    }
+    // Working states are a single line; see processingLine.
+    LectureWork.Uploading -> LectureStatusCopy(processingLine(0, false), "")
+    LectureWork.Processing -> LectureStatusCopy(processingLine(processingStep(work, known, transcriptComplete), false), "")
     LectureWork.UploadFailed -> LectureStatusCopy("Couldn’t send recording", if (canRetry) {
         "Your recording is saved on this phone. Check your connection, then try again."
     } else {
@@ -31,7 +26,8 @@ internal fun lectureStatusCopy(work: LectureWork, transcriptComplete: Boolean, c
         "Your recording is safe on this phone, but Rin can’t retry this audio. You can return to the library or make a new recording.")
 }
 
-internal val processingSteps = listOf("Uploading", "Transcribing", "Writing notes")
+internal const val ORB_BREATH_MS = 2400
+internal const val ORB_BREATH_CYCLES = 3
 
 /** The lit step, from what is actually known: this phone sending, a transcript not yet complete, or notes pending. No guess before the server has been read. */
 internal fun processingStep(work: LectureWork, known: Boolean, transcriptComplete: Boolean): Int? = when (work) {
@@ -40,11 +36,30 @@ internal fun processingStep(work: LectureWork, known: Boolean, transcriptComplet
     else -> null
 }
 
-internal fun stepPosition(step: Int) = "Step ${step + 1} of ${processingSteps.size}"
+/**
+ * The one line under the orb. It follows the real stage (upload, transcript pending, notes pending) and the orb's energy;
+ * after [stallAfterMs] with no change in that stage it turns reassuring instead of implying progress.
+ */
+internal fun processingLine(step: Int?, stalled: Boolean): String = when (step) {
+    0 -> if (stalled) "Still sending, your recording is safe" else "Getting it safely over"
+    1 -> if (stalled) "Still going, this one’s long" else "Listening back to every word"
+    2 -> if (stalled) "Still going, thanks for waiting" else "Pulling it together"
+    else -> "Checking in on it"
+}
 
-/** How alive the processing orb is: outline deformation, drift speed and warmth (0 grey, 1 Rin warm). */
-/** [alive] is false while the stage is unknown: with no data behind it the orb holds still instead of implying work. */
-internal class OrbMotion(val energy: Float, val tempo: Float, val warmth: Float, val alive: Boolean = true)
+/** How long a known stage may show no change (new upload bytes, or a new stage) before the line reassures. */
+internal fun stallAfterMs(step: Int?): Long? = when (step) {
+    0 -> 15_000L
+    1 -> 120_000L
+    2 -> 60_000L
+    else -> null
+}
+
+/**
+ * How alive the processing orb is: outline deformation, drift speed and warmth (0 grey, 1 Rin warm). [alive] is false while the
+ * stage is unknown: with no data behind it the orb holds still. [stage] restarts its short burst of motion when it changes.
+ */
+internal class OrbMotion(val energy: Float, val tempo: Float, val warmth: Float, val alive: Boolean = true, val stage: Int = -1)
 
 /**
  * Stage drives the orb's motion, from real signals only: upload is calm and slow, transcribing is the most active,
@@ -54,10 +69,10 @@ internal class OrbMotion(val energy: Float, val tempo: Float, val warmth: Float,
 internal fun orbMotion(step: Int?, uploadFraction: Float?): OrbMotion = when (step) {
     0 -> {
         val sent = (uploadFraction ?: 0f).coerceIn(0f, 1f)
-        OrbMotion(energy = .06f + .08f * sent, tempo = .6f + .3f * sent, warmth = .12f * sent)
+        OrbMotion(energy = .06f + .08f * sent, tempo = .6f + .3f * sent, warmth = .12f * sent, stage = 0)
     }
-    1 -> OrbMotion(energy = .34f, tempo = 1.35f, warmth = .4f)
-    2 -> OrbMotion(energy = .12f, tempo = .55f, warmth = 1f)
+    1 -> OrbMotion(energy = .34f, tempo = 1.35f, warmth = .4f, stage = 1)
+    2 -> OrbMotion(energy = .12f, tempo = .55f, warmth = 1f, stage = 2)
     else -> OrbMotion(energy = .05f, tempo = .5f, warmth = 0f, alive = false)
 }
 
