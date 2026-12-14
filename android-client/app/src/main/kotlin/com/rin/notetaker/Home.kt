@@ -105,7 +105,10 @@ private fun RevisionCard(app: MainActivity, hasLectures: Boolean) {
         else -> {
             val ranked = remember(data) { rankTopics(data.units, HERO_TOPICS) }
             when {
-                ranked.isNotEmpty() -> RevisionTopics(app, ranked)
+                ranked.isNotEmpty() -> RevisionTopics(app, ranked, partial = data.partial)
+                data.partial -> GuideCard("Some courses didn’t load", "Check your connection and try again.") {
+                    RinButton("Try again", { app.loadHome(force = true) }, kind = RinButtonKind.Text)
+                }
                 data.papersWorking > 0 -> WorkingCard("Reading your past papers", "Topics appear here once they are ready.")
                 else -> GuideCard("Add a past paper", "Past papers tell Rin which topics are likely, so it can rank what to revise.")
             }
@@ -130,7 +133,8 @@ private fun GuideCard(title: String, body: String, action: @Composable () -> Uni
 private fun WorkingCard(title: String, body: String) {
     Card {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ProcessingOrb(orbMotion(1, null), rinDark(), Modifier.size(56.dp), radiusDp = 11f)
+            // Paper extraction reports no stage, so the orb stays still and grey instead of borrowing a lecture stage.
+            ProcessingOrb(orbMotion(null, null), rinDark(), Modifier.size(56.dp), radiusDp = 11f)
             Column(Modifier.weight(1f)) {
                 CardTitle(title)
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -140,7 +144,7 @@ private fun WorkingCard(title: String, body: String) {
 }
 
 @Composable
-private fun RevisionTopics(app: MainActivity, ranked: List<RankedTopic>) {
+private fun RevisionTopics(app: MainActivity, ranked: List<RankedTopic>, partial: Boolean) {
     val colors = MaterialTheme.colorScheme
     Card {
         Column {
@@ -159,6 +163,8 @@ private fun RevisionTopics(app: MainActivity, ranked: List<RankedTopic>) {
                     }
                 }
             }
+            if (partial) Text("Some courses didn’t load, so this may be incomplete. Pull down to try again.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))
         }
     }
@@ -232,8 +238,9 @@ private fun StatBlock(app: MainActivity, lectures: List<Lecture>, zone: ZoneId, 
     val stats = listOf(
         "Recorded this week" to (durations?.let { activityDuration(recordingMsThisWeek(lectures, it, zone, today)) } ?: "–"),
         "Lectures this month" to lecturesThisMonth(lectures, zone, today).toString(),
-        "Papers processed" to (data?.papersDone?.toString() ?: "–"),
-        "Questions available" to (data?.questions?.toString() ?: "–"),
+        // A partial load would undercount these, so they show a dash until every course has loaded.
+        "Papers processed" to (data?.takeIf { !it.partial }?.papersDone?.toString() ?: "–"),
+        "Questions available" to (data?.takeIf { !it.partial }?.questions?.toString() ?: "–"),
     )
     Card {
         Column(Modifier.padding(vertical = 8.dp)) {

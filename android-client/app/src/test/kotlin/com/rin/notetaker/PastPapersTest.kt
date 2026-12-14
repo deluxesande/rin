@@ -29,6 +29,13 @@ class PastPapersTest {
         assertEquals("Likely to come up", revisionReason(RankedTopic(topic("t", "U", .8, 6), 5)))
     }
 
+    @Test fun `only processed papers are the denominator`() {
+        val unit = UnitRevision("U", listOf(topic("t", "U", .8, 3)), listOf(paper("done"), paper("done"), paper("done"), paper("processing"), paper("failed")))
+        val ranked = rankTopics(listOf(unit), 1).single()
+        assertEquals(3, ranked.papersInUnit)
+        assertEquals("in 3 of 3 papers", revisionReason(ranked))
+    }
+
     @Test fun `home totals count papers and questions across courses`() {
         val data = HomeData(listOf(
             UnitRevision("A", listOf(topic("t1", "A", .5, 1, questions = 4), topic("t2", "A", .4, 1, questions = 3)), listOf(paper("done"), paper("processing"))),

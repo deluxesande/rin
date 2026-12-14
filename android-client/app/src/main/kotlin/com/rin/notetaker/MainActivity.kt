@@ -186,7 +186,8 @@ class MainActivity : ComponentActivity() {
         val client = api ?: run { home = null; homeFailed = false; return }
         val owner = owner()
         val units = account?.courses.orEmpty().filter { it.id != INBOX }
-        val fresh = home?.let { homeOwner == owner && android.os.SystemClock.elapsedRealtime() - it.loadedAt < 120_000 } == true
+        // A partial result is never treated as fresh, so the next visit retries the courses that failed.
+        val fresh = home?.let { !it.partial && homeOwner == owner && android.os.SystemClock.elapsedRealtime() - it.loadedAt < 120_000 } == true
         if (homeLoading || (!force && fresh)) return
         homeLoading = true
         jobs.launch {

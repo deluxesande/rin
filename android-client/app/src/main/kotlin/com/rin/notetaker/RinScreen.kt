@@ -145,12 +145,13 @@ internal fun RinScreen(app: MainActivity) {
                 app.selected != null -> app.selected = null
                 app.openTopic != null -> app.closeTopic()
                 app.settingsOpen -> app.settingsOpen = false
-                else -> app.currentCourse = null
+                app.currentCourse != null -> app.currentCourse = null
+                tab != NAV_HOME -> tab = NAV_HOME
             }
         }
         val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || app.settingsOpen || app.openTopic != null
         val goBack = { if (recording != null) app.stopRecording() else back() }
-        BackHandler(subpage || newNote != null || recording != null) {
+        BackHandler(subpage || newNote != null || recording != null || tab != NAV_HOME) {
             goBack()
         }
         Scaffold(

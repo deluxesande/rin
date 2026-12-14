@@ -13,7 +13,7 @@ internal class Topic(
 
 internal class PaperRow(val id: String, val year: Int, val title: String, val status: String)
 
-/** One course's topics plus its registered papers (the denominator of "in 4 of 5 papers"). */
+/** One course's topics plus its papers; the processed ones are the denominator of "in 4 of 5 papers". */
 internal class UnitRevision(val unitId: String, val topics: List<Topic>, val papers: List<PaperRow>)
 
 internal class RankedTopic(val topic: Topic, val papersInUnit: Int)
@@ -61,7 +61,8 @@ internal fun parseTopicDetail(body: JSONObject): TopicDetail {
 
 /** The best topics across every course: score first, then how many papers asked it, then name. */
 internal fun rankTopics(units: List<UnitRevision>, limit: Int): List<RankedTopic> = units
-    .flatMap { unit -> unit.topics.map { RankedTopic(it, unit.papers.size) } }
+    // Only processed papers can contain a topic, so they are both sides of "in 4 of 5 papers".
+    .flatMap { unit -> unit.topics.map { RankedTopic(it, unit.papers.count { paper -> paper.status == "done" }) } }
     .sortedWith(compareByDescending<RankedTopic> { it.topic.likelyScore }.thenByDescending { it.topic.frequency }.thenBy { it.topic.name.lowercase() })
     .take(limit)
 

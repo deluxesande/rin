@@ -55,6 +55,17 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
             runOnMainSync { app.devSignIn(origin) }
             waitUntil { app.home != null }
             SystemClock.sleep(1500) // previews and durations settle
+            if (options.getString("partial") == "true") {
+                // One course fails on the fixture: say so, and don't present totals that would undercount.
+                runOnMainSync { setState(app, "themeMode", 1) }
+                awaitText("Some courses didn’t load"); capture("home-light-partial")
+                swipeUp(); awaitText("Papers processed"); capture("home-light-partial-bottom")
+                runOnMainSync { setState(app, "themeMode", 2) }
+                SystemClock.sleep(600); capture("home-dark-partial-bottom")
+                swipeDown(); awaitText("Some courses didn’t load"); capture("home-dark-partial")
+                outcome = Activity.RESULT_OK
+                return outcome to result
+            }
 
             for (theme in listOf(1, 2)) {
                 val tag = if (theme == 1) "light" else "dark"
@@ -69,6 +80,8 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
                 back()
                 awaitText("What to revise next")
                 tapDescription("Notes"); awaitText("Recent lectures"); capture("notes-$tag")
+                back(); awaitText("What to revise next") // system back from a non-Home tab returns to Home
+                tapDescription("Notes"); awaitText("Recent lectures")
                 tapDescription("Papers"); awaitText("Past papers are on their way")
                 check(nodes("Record lecture").isEmpty()) { "The mic is hidden on Papers" }
                 capture("papers-$tag")
