@@ -55,14 +55,27 @@ Stopping a recording uploads and processes it straight away, with no prompt. A r
 
 ## Testing on a physical phone
 
-The debug build talks to `http://127.0.0.1:8000`, reached over USB so nothing is exposed to the network:
+The debug build talks to `http://127.0.0.1:8000`, reached through an `adb` tunnel so nothing is exposed to the network:
 
 ```sh
 cd python-backend
 docker compose -f compose.yaml -f compose.android-dev.yaml --env-file .env up -d --no-deps api
+adb install -r ../android-client/app/build/outputs/apk/debug/app-debug.apk
 adb reverse tcp:8000 tcp:8000
 adb reverse tcp:9000 tcp:9000
-adb install -r ../android-client/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open **Account**, scroll down, and tap **Use dev account (skip sign-in)**. The `adb reverse` rules last until the phone is unplugged or adb restarts. The same setup works for the emulator.
+Open **Account**, scroll down, and tap **Use dev account (skip sign-in)**. The same setup works for the emulator.
+
+### Over Wi-Fi
+
+With the phone plugged in once, switch `adb` to TCP and reconnect by address:
+
+```sh
+adb tcpip 5555
+adb connect <phone-ip>:5555
+adb reverse tcp:8000 tcp:8000
+adb reverse tcp:9000 tcp:9000
+```
+
+Now unplug. The tunnel belongs to `adb` on the phone, so it stays up with the cable gone and the app talks to the laptop over Wi-Fi. It dies on phone reboot, `adb kill-server`, or a change of Wi-Fi network; rerun the last three commands (`adb connect` first if `adb devices` is empty). The phone and laptop must share a network.
