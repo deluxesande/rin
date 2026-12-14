@@ -1,7 +1,8 @@
 """Checks extracted marks against the totals printed on the paper itself.
 
 The totals come from the PDF text, never from the model whose marks are being checked. A scan's OCR once turned
-2 + 3 into 5 + 5, so any mismatch counts, higher or lower. When no total can be read the result is UNAVAILABLE, not a pass.
+2 + 3 into 5 + 5, so any mismatch counts, higher or lower.
+When no total can be read the result is UNAVAILABLE, not a pass (a scan has no text layer, so it always is).
 """
 
 import re

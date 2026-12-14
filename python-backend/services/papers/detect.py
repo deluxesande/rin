@@ -4,12 +4,15 @@ A digital paper's text layer is exact, so it is sent as text. A scan has no reli
 """
 
 import io
+import logging
 from dataclasses import dataclass
 from enum import StrEnum
 
 from pypdf import PdfReader
 
 import settings
+
+logger = logging.getLogger(__name__)
 
 
 class BlankPaper(ValueError):
@@ -37,8 +40,8 @@ def has_images(pdf: bytes) -> bool:
             xobjects = resources.get_object().get("/XObject") if resources else None
             if xobjects and any(x.get_object().get("/Subtype") == "/Image" for x in xobjects.get_object().values()):
                 return True
-    except Exception:
-        pass
+    except Exception:  # pypdf raises many types for damaged pages; the caller treats "unknown" as no images
+        logger.warning("Could not inspect PDF images", exc_info=True)
     return False
 
 

@@ -35,7 +35,8 @@ def store_embeddings(question_ids: list[str], vectors: list[list[float]]) -> Non
 def record_route(paper_id: str, detected: str | None, route: str, marks: str) -> None:
     # Visible per paper: a paper whose marks never reconciled is worse than a missing question.
     with connection() as db:
-        db.execute(update(Paper).where(Paper.id == paper_id).values(detected_route=detected, extraction_route=route, marks_check=marks))
+        db.execute(update(Paper).where(Paper.id == paper_id).values(
+            detected_route=detected, extraction_route=route, marks_check=marks))
 
 
 def finish_paper_job(job_id: str) -> None:

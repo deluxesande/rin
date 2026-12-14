@@ -6,8 +6,10 @@ from services.papers.marks import Marks
 from tests.papers.pdfs import image_pdf, text_pdf
 from workers import paper
 
-PAPER = ("TASK ONE: TREES (10 Marks)\n1a. Define a tree (6 Marks)\n1b. Explain a tree (4 Marks)\n"
-         "TASK TWO: SORTING (10 Marks)\n2. Sort the list (10 Marks)\nTotal: 20\n") + "Answer every task in the space provided. " * 6
+PAPER = (
+    "TASK ONE: TREES (10 Marks)\n1a. Define a tree (6 Marks)\n1b. Explain a tree (4 Marks)\n"
+    "TASK TWO: SORTING (10 Marks)\n2. Sort the list (10 Marks)\nTotal: 20\n"
+) + "Answer every task in the space provided. " * 6
 PDF = text_pdf([PAPER])
 SCAN = image_pdf(1)
 INFO = {"unit_id": "CSC 2101", "topics": ["Trees"]}
@@ -15,10 +17,14 @@ INFO = {"unit_id": "CSC 2101", "topics": ["Trees"]}
 
 def result(*marks: int) -> paper.PaperExtraction:
     numbers = ["1a", "1b", "2"]
-    return paper.PaperExtraction(questions=[
-        paper.PaperQuestion(number=numbers[i], marks=m, question_type="essay", content=f"Question {i}", topic="Trees")
-        for i, m in enumerate(marks)
-    ])
+    return paper.PaperExtraction(
+        questions=[
+            paper.PaperQuestion(
+                number=numbers[i], marks=m, question_type="essay", content=f"Question {i}", topic="Trees"
+            )
+            for i, m in enumerate(marks)
+        ]
+    )
 
 
 GOOD, TOO_MANY, TOO_FEW = result(6, 4, 10), result(6, 4, 15), result(6, 4)
@@ -29,17 +35,25 @@ def run(answers, pdf=PDF, **flags):
     calls: list[dict] = []
 
     def generate(prompt, schema, **kwargs):
-        calls.append({"text": "PDF text layer" in prompt or "from OCR" in prompt, "pdf": kwargs["pdf"] is not None, "temperature": kwargs["temperature"]})
+        calls.append(
+            {
+                "text": "PDF text layer" in prompt or "from OCR" in prompt,
+                "pdf": kwargs["pdf"] is not None,
+                "temperature": kwargs["temperature"],
+            }
+        )
         answer = answers[len(calls) - 1]
         if isinstance(answer, Exception):
             raise answer
         return answer
 
     detection = detect(pdf)
-    with patch.object(paper.gemini, "generate", side_effect=generate), \
-            patch.object(settings, "PAPER_TEXT_ENABLED", flags.get("text", True)), \
-            patch.object(settings, "PAPER_OCR_ENABLED", flags.get("ocr", False)), \
-            patch.object(paper, "read_paper_markdown", return_value=flags.get("markdown", "1a. Define a tree")):
+    with (
+        patch.object(paper.gemini, "generate", side_effect=generate),
+        patch.object(settings, "PAPER_TEXT_ENABLED", flags.get("text", True)),
+        patch.object(settings, "PAPER_OCR_ENABLED", flags.get("ocr", False)),
+        patch.object(paper, "read_paper_markdown", return_value=flags.get("markdown", "1a. Define a tree")),
+    ):
         out = paper.extract(INFO, pdf, paper.Path("unused.pdf"), detection)
     return (*out, calls)
 
@@ -86,4 +100,17 @@ for failing in (dict(markdown=""), dict()):  # OCR produced nothing / Gemini fai
         pass
     else:
         raise AssertionError("an exhausted ladder must raise so the job fails or retries")
+# 7. An upstream error on a retry keeps the earlier flagged result instead of discarding it or jumping to OCR.
+kept, route, marks, calls = run([TOO_FEW, boom], text=False, ocr=True)
+assert (route, marks, len(calls), len(kept.questions)) == ("pdf", Marks.FAILED, 2, 2)
+kept, route, marks, calls = run([TOO_FEW, TOO_FEW, boom])  # the PDF re-run errors after the text retry
+assert (route, marks, len(calls)) == ("text", Marks.FAILED, 3)
+
+# 8. Only Gemini errors reach OCR; a bug elsewhere (here a ValueError) surfaces instead of being retried as OCR.
+try:
+    run([ValueError("bug")], pdf=SCAN, ocr=True)
+except ValueError:
+    pass
+else:
+    raise AssertionError("non-upstream errors must not trigger OCR")
 print("ok: routing, marks retries, PDF re-run, OCR last resort, no loops")

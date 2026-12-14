@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from google.genai import errors
 from sqlalchemy import func, insert, select, update
 
 import main
@@ -187,6 +188,24 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
             db.execute(update(Job).where(Job.id == created["job_id"]).values(created_at=datetime.now(timezone.utc) - timedelta(days=60)))
         assert key not in delete_expired_jobs(7, 24)
         remove.assert_not_called()
+        # A transient Gemini error requeues a fresh job (retry_job); an unusable upload fails it at once.
+        def job_status() -> str:
+            with connection() as db:
+                return db.execute(select(Job.status).where(Job.id == created["job_id"])).scalar_one()
+
+        def reset_job() -> None:
+            with connection() as db:
+                db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued", attempts=0))
+
+        reset_job()
+        outage = errors.ServerError(503, {"error": {"message": "UNAVAILABLE"}})
+        with patch.object(paper.gemini, "generate", side_effect=outage):
+            assert paper.process_next()
+        assert job_status() == "queued"
+        reset_job()
+        with patch.object(s3, "download", side_effect=lambda key, dest: dest.write_bytes(b"not pdf")):
+            assert paper.process_next()
+        assert job_status() == "failed"
         # A retry after an embedding failure restores the complete result.
         with connection() as db:
             db.execute(update(Job).where(Job.id == created["job_id"]).values(status="queued"))
