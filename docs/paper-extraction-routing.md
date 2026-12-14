@@ -1,6 +1,6 @@
 # Paper extraction routing
 
-**Status:** detector, marks check, route columns and the ladder are implemented in PR #21 (`feat/paper-ocr`) with the text path off by default; rollout step 1 is in place. [Findings from the first implementation](#findings-from-the-first-implementation) below changed the plan in several places, marked **Updated**. Builds on [paper-ocr-pilot.md](paper-ocr-pilot.md).
+**Status:** [PR #21](https://github.com/deluxesande/rin/pull/21) implements rollout step 1 in code, with both text and OCR off by default. Deployment and real-upload monitoring remain pending. [Findings from the first implementation](#findings-from-the-first-implementation) below changed the plan in several places, marked **Updated**. Builds on [paper-ocr-pilot.md](paper-ocr-pilot.md).
 
 ## Problem
 
@@ -9,7 +9,7 @@
 - On a scan, feeding Gemini OCR text corrupted marks silently (`2 + 3` became `5 + 5`, total 35 for a 30-mark paper); page images got all 13 right.
 - On a long digital PDF, text input found a question the inline path dropped. One run, so not yet a trend.
 
-PR #21 puts OCR first and falls back to the PDF on OCR failure. That is the wrong order: it exposes scans to the failure above and nothing detects it. This plan chooses the input per upload instead.
+PR #21 originally put OCR first, exposing scans to the failure above. Its current implementation chooses the input per upload and reserves OCR for upstream errors.
 
 ## Design
 
@@ -19,10 +19,10 @@ Route by what the PDF actually contains, verify the result against the paper's o
 | --- | --- |
 | Real text layer on most pages | Text extracted from the layer, not OCR |
 | Little or no text (scan, photo) | The PDF inline, as today |
-| Marks check fails on the chosen path | Re-run once on the PDF inline |
-| Gemini API error on the chosen path | Local OCR text, one attempt, then the job retry from PR #25 |
+| Marks check fails on the chosen path | Retry at temperature 0; if still mismatched on text, re-run once on the PDF inline |
+| Initial Gemini upstream error | Try local OCR text once if enabled; otherwise use the job retry from PR #25 |
 
-For digital papers "native" means the PDF text layer. OCRia adds nothing there and costs about 20 s of model load plus 3 s per page, so OCR only runs as the last tier for a scan whose inline call errored.
+For digital papers "native" means the PDF text layer. OCRia adds nothing there and costs about 20 s of model load plus 3 s per page, so OCR is not a first-choice input for either route.
 
 ### 1. Detector
 
@@ -40,17 +40,15 @@ The model that misreads the marks must not also report the check, so the totals 
 - Group extracted questions by task from their number or label: `2b` and `QUESTION ONE a` both resolve (the model sometimes echoes the printed label). A label that names no task cannot pass the per-task check.
 - Compare the sum of extracted marks to the stated paper total, and per task where a task total parses.
 - Fire on any mismatch, higher or lower. The scan failure returned more (35 > 30), so a "fewer than" guard would have missed it.
-- Prefer a schema field over regex later (`PaperExtraction.stated_total`) if regex proves brittle; it still has to be cross-checked against the text.
+- Prefer a schema field over regex later (a per-task `stated_total`) if regex proves brittle; it still has to be cross-checked against the text.
 
 ### 3. Fallback ladder
 
-1. Detector picks text or PDF input.
-2. Marks check mismatch: one re-run on the PDF inline. If that also mismatches, keep the result and flag it (see Store).
+1. Use text only for a digital paper with `PAPER_TEXT_ENABLED`; otherwise send the PDF inline.
+2. On a marks mismatch, retry the same input once at temperature 0. If text still mismatches, try the PDF once at temperature 0. Keep the last result flagged if it still mismatches.
 3. ~~Gemini `APIError` on that call: try `gemini-2.5-flash`.~~ **Updated:** a no-op for papers. `GEMINI_MODEL` is already `gemini-2.5-flash`; only the notes path falls back (from flash-lite) and `gemini.generate` has no fallback of its own. Skipped.
-4. Still failing and OCR is enabled: parse locally with LiteParse, send the text once.
+4. If the initial Gemini call fails and OCR is enabled, parse locally with LiteParse and send the text once. Record marks as `unavailable`; OCR text is not a reliable source for the printed totals.
 5. Still failing: `retry_job` requeues until `MAX_ATTEMPTS` (PR #25, merged). Blank or invalid uploads fail at once instead, since a retry cannot help. An upstream error during a marks retry keeps the first, flagged result rather than discarding it.
-
-Retry the same call once at temperature 0 before step 2; the pilot's digital miss is indistinguishable from non-determinism.
 
 ### 4. Store
 
@@ -73,7 +71,7 @@ Retry the same call once at temperature 0 before step 2; the pilot's digital mis
 | `python-backend/settings.py` | `TEXT_PAGE_SHARE`, `TEXT_MIN_CHARS`, `PAPER_OCR_ENABLED` (exists on #21) |
 | Papers table | Route and marks-check columns, one migration |
 | `python-backend/tests/papers/` | Fixtures below |
-| PR #21 | Rebase onto the ladder; drop its OCR-first order |
+| PR #21 | Replaces the OCR-first order; includes #25 retries and #30 schema fix |
 
 ## Tests
 
@@ -86,7 +84,7 @@ Retry the same call once at temperature 0 before step 2; the pilot's digital mis
 
 1. **Implemented (PR #21).** Detector, marks check and the route columns with the text path off (`PAPER_TEXT_ENABLED=false`): route recorded, input unchanged. `python -m services.papers.routes` lists `detected | taken | marks` counts and failed-marks papers for comparison against real uploads.
 2. Enable the text path. Watch marks-check failure rate; above a few percent means the regex or two-column reading order is the problem. **Updated:** keep the code default off until step 1 has recorded real uploads. The first A/B (below) favours text, so enable it on staging first.
-3. Land the OCR tier behind its flag, after the scan set below exists.
+3. Keep the implemented OCR tier off until it has been evaluated on the scan set below and the licence has been checked.
 
 ## Findings from the first implementation
 
@@ -101,15 +99,19 @@ Local survey of 17 PDFs (text layer only, no Gemini calls; personal documents ex
 | blank PDF | 1 | 0 | 0 | rejected | none |
 
 - **Thresholds.** `0.8` and `200` stay: the lowest digital sample is 564 and the highest scan 24. `TEXT_PAGE_MIN_CHARS=50` is new (see Detector). No partly scanned sample exists, so `0.8` is unproven on mixed papers.
-- **Marks check is feasible.** On the 2 papers with headings, printed sub-marks sum exactly to each heading total (30/20/20 and 30/20/20/20/20). None prints a paper total, and 1 of 3 prints only a rule, so about a third of papers are `unavailable`. **Recommendation:** add a per-task `stated_total` schema field (still cross-checked against the text), rather than more regex.
+- **Marks check is feasible.** On the 2 papers with headings, printed sub-marks sum exactly to each heading total (30/20/20 and 30/20/20/20/20). None prints a paper total, and 1 of 3 prints only a rule and records `unavailable`; this small sample does not establish a general rate. **Recommendation:** add a per-task `stated_total` schema field (still cross-checked against the text), rather than more regex.
 - **Marks-tag detachment.** The text layer detaches the marks tag from its question text on 10-30% of tag lines (right-aligned marks column), the same failure OCR showed on photos. Per-task and paper sums cannot catch marks swapped within one task. No two-column PDF existed to test reading order.
 - **A/B.** Paper A: PDF and text both passed. Paper B: the PDF input gave task 5 a total of 36 against the printed 20 and the marks check caught it; the text input matched all five task totals. Paper C: no headings, both unavailable, marks identical. n = 3 with one run per cell, so non-determinism is not excluded. The text route also exposed the label bug above (`QUESTION ONE a`), fixed in the check.
 - **Recommendation.** Default `PAPER_TEXT_ENABLED` stays off; enable on staging first and keep it only while the recorded failed rate stays a few percent or less over 20+ real uploads. Add the `stated_total` field before relying on the check for rule-only papers.
-- **Schema 400 (PR #30, merged).** `gemini-2.5-flash` rejected the production `PaperExtraction` schema with `400 INVALID_ARGUMENT: too many states for serving`. Bisected against the API: the array `max_items=500` on `questions` is the sole trigger (dropping only it is accepted, with every string and marks bound kept). The 1-500 cap now runs as a pydantic validator after parsing. It affected `main` as well; no paper had ever been extracted in the local deployment, so nothing surfaced it.
+- **Schema 400 (PR #30, merged).** `gemini-2.5-flash` rejected the production `PaperExtraction` schema with `400 INVALID_ARGUMENT: too many states for serving`. Bisected against the API: the array `max_items=500` on `questions` is the sole trigger (dropping only it is accepted, with every string and marks bound kept). The 1-500 cap now runs as a pydantic validator after parsing.
+
+## Verification
+
+PR #21 reports passing detector, marks, routing and schema checks plus papers, edge workers, corrections, notes and reliability checks against disposable Postgres/MinIO with scripted Gemini, and zero Pyright errors. These checks were rerun on the branch after confirming it already contained `origin/main` with #25 and #30. No deployment or new Gemini calls were made during this verification.
 
 ## Open questions
 
 - Regex versus a stated-total schema field for the marks check. Answered in part: the regex needed three layout fixes on 3 real papers and a third are unavailable, so the schema field is recommended.
 - Born-digital papers with two columns or tables can scramble reading order in text extraction too; the pilot only tested a single-column report and phone photos. The marks check is the only guard until a column-heavy sample is measured.
 - Are `0.8` and `200` the right thresholds? Supported by the 17-PDF survey (a wide gap between digital and scan) but still unproven on mixed papers and on real uploads.
-- A scan set (10+ papers, varied phones and lighting) is still needed before the OCR tier is judged on anything but one photo pair.
+- Collect 10+ papers before judging OCR: varied phones and lighting, skew, creases, low contrast, handwritten marks, a scan with an OCR layer, two-column layouts, tables, formulas and multi-page photo sets. Record the true question count, per-question marks and printed totals as ground truth.
