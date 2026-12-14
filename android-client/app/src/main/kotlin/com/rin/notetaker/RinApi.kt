@@ -68,12 +68,12 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun createLecture(unit: String): String = post("/transcripts", "Create lecture", JSONObject().put("unit_id", unit)).getString("id")
 
-    fun sendLecture(id: String, audio: File) {
+    fun sendLecture(id: String, audio: File, onUploadProgress: (Float) -> Unit = {}) {
         val base = "/transcripts/${UUID.fromString(id)}"
         val part = post("$base/segments", "Register audio", JSONObject().put("seq", 0).put("filename", "lecture.m4a"))
         if (part.optString("status") == "failed") throw AudioProcessingFailed()
         part.optJSONObject("upload")?.let { form ->
-            upload(form, audio)
+            upload(form, audio, onUploadProgress)
             val job = UUID.fromString(part.getString("job_id"))
             val confirmed = post("/jobs/$job/uploaded", "Confirm audio", JSONObject())
             val status = confirmed.optString("status")
@@ -179,7 +179,7 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         }
     }
 
-    private fun upload(form: JSONObject, audio: File) {
+    private fun upload(form: JSONObject, audio: File, onProgress: (Float) -> Unit) {
         val connection = connect(form.getString("url"))
         val boundary = "rin-${UUID.randomUUID()}"
         val fields = form.getJSONObject("fields")
@@ -199,7 +199,16 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
             connection.setFixedLengthStreamingMode(header.size + audio.length() + footer.size)
             connection.outputStream.use { stream: OutputStream ->
                 stream.write(header)
-                audio.inputStream().use { it.copyTo(stream) }
+                val meter = UploadMeter(audio.length(), onProgress)
+                audio.inputStream().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        stream.write(buffer, 0, read)
+                        meter.add(read)
+                    }
+                }
                 stream.write(footer)
             }
             verify(connection, "Upload audio")

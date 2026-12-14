@@ -55,6 +55,7 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -384,8 +386,9 @@ private val uploadDark = ProcessingPalette(Color(0xFFFFE4AB), Color(0xFFFFCA78),
 private val processingLight = ProcessingPalette(Color(0xFFF1F1F1), Color(0xFFD7D7D7), Color(0xFFAEAEAE), Color(0xFF818181))
 private val processingDark = ProcessingPalette(Color(0xFFD4D4D4), Color(0xFFB0B0B0), Color(0xFF878787), Color(0xFF595959))
 
+/** The processing orb. [progress] is the real share of audio bytes sent, or null when nothing measurable is moving. */
 @Composable
-internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier) {
+internal fun RinProcessingMark(uploading: Boolean, progress: Float? = null, modifier: Modifier = Modifier) {
     val dark = rinDark()
     val palette = if (uploading) {
         if (dark) uploadDark else uploadLight
@@ -393,21 +396,33 @@ internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier
         if (dark) processingDark else processingLight
     }
     val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val reduced = motionScale?.scaleFactor == 0f
     val arrival = remember(uploading) { Animatable(0f) }
     LaunchedEffect(arrival) {
-        if (motionScale?.scaleFactor == 0f) arrival.snapTo(1f)
+        if (reduced) arrival.snapTo(1f)
         else arrival.animateTo(1f, tween(480, easing = settle))
     }
+    // A slow breath says "still working"; it stops entirely when animations are off.
+    val breath = if (reduced) 0f else rememberInfiniteTransition(label = "Orb breath")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath").value
+    val sweep by animateFloatAsState(progress ?: 0f, tween(if (reduced) 0 else 200, easing = settle), label = "Upload arc")
     Canvas(modifier.size(96.dp)) {
-        val gathered = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
+        val gathered = if (reduced) 1f else arrival.value
         val c = center
-        val r = (20f + 3f * gathered).dp.toPx()
+        val r = (20f + 3f * gathered).dp.toPx() * (1f + .03f * breath)
         val glowRadius = (46f - 8f * gathered).dp.toPx()
         drawCircle(Brush.radialGradient(0f to palette.body.copy(alpha = .18f), 1f to Color.Transparent,
             center = c, radius = glowRadius), glowRadius, c)
         val lit = Offset(c.x - (.55f - .25f * gathered) * r, c.y - .34f * r)
         drawCircle(Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
             1f to palette.edge, center = lit, radius = 1.5f * r), r, c)
+        if (progress != null) {
+            val ring = 36.dp.toPx()
+            val box = Size(ring * 2, ring * 2)
+            val corner = Offset(c.x - ring, c.y - ring)
+            drawArc(palette.body.copy(alpha = .22f), 0f, 360f, false, corner, box, style = Stroke(2.dp.toPx()))
+            drawArc(if (dark) palette.light else palette.edge, -90f, 360f * sweep, false, corner, box, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+        }
     }
 }
 
@@ -450,18 +465,50 @@ private fun RinFailureMark(work: LectureWork) {
 }
 
 @Composable
-internal fun RinLectureStatus(work: LectureWork, transcriptComplete: Boolean, retry: (() -> Unit)?, enabled: Boolean) {
+private fun RinProcessSteps(current: Int) {
+    val colors = MaterialTheme.colorScheme
+    val reduced = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
+    val fade = tween<Color>(if (reduced) 0 else 240, easing = settle)
+    // Hidden from TalkBack: the status text above announces the step instead.
+    Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        processingSteps.forEachIndexed { index, label ->
+            val lit = index == current
+            val done = index < current
+            val dot by animateColorAsState(if (lit) colors.primary else if (done) colors.onSurfaceVariant else Color.Transparent, fade, label = "Step dot")
+            val ink by animateColorAsState(if (lit) colors.onSurface else if (done) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = .8f), fade, label = "Step text")
+            val ring by animateColorAsState(if (done || lit) Color.Transparent else colors.outlineVariant, fade, label = "Step ring")
+            val scale by animateFloatAsState(if (lit) 1.25f else 1f, tween(if (reduced) 0 else 240, easing = settle), label = "Step scale")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Canvas(Modifier.size(8.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
+                    drawCircle(dot)
+                    drawCircle(ring, style = Stroke(1.5.dp.toPx()))
+                }
+                Text(label, style = MaterialTheme.typography.labelMedium, color = ink, fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RinLectureStatus(work: LectureWork, transcriptComplete: Boolean, retry: (() -> Unit)?, enabled: Boolean, uploadProgress: Float? = null) {
     val copy = lectureStatusCopy(work, transcriptComplete, retry != null)
+    val step = processingStep(work, transcriptComplete)
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (work == LectureWork.Uploading || work == LectureWork.Processing) {
-            RinProcessingMark(uploading = work == LectureWork.Uploading)
+        if (step != null) {
+            RinProcessingMark(uploading = work == LectureWork.Uploading, progress = uploadProgress.takeIf { work == LectureWork.Uploading })
         } else RinFailureMark(work)
-        Column(Modifier.widthIn(max = 320.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.widthIn(max = 320.dp).semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+            if (step != null) stateDescription = stepAnnouncement(step)
+        }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(copy.heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Text(copy.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        if (step != null) {
+            Spacer(Modifier.height(14.dp))
+            RinProcessSteps(step)
         }
         if (retry != null) {
             Spacer(Modifier.height(8.dp))

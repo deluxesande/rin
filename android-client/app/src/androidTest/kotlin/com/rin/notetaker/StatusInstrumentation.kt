@@ -42,10 +42,11 @@ class StatusInstrumentation : Instrumentation() {
             runOnMainSync { app.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             val fixtureStore = LectureStore(targetContext)
             store = fixtureStore
-            val lecture = Lecture(id, System.currentTimeMillis(), "Fixture", "$origin|$origin|fixture",
-                "00000000-0000-4000-8000-000000000101", submitted = true)
+            val draft = Lecture(id, System.currentTimeMillis(), "Fixture", "$origin|$origin|fixture",
+                "00000000-0000-4000-8000-000000000101", submitted = false)
+            val lecture = draft.copy(submitted = true)
             audio.copyTo(fixtureStore.audio(id))
-            fixtureStore.save(lecture)
+            fixtureStore.save(draft)
             val failed = LectureContent("failed", "Synthetic status check", "", "This is a synthetic transcript used only to test recovery.",
                 canRetryNotes = true, transcriptComplete = true)
             runOnMainSync {
@@ -53,10 +54,55 @@ class StatusInstrumentation : Instrumentation() {
                 MainActivity::class.java.getDeclaredField("api").apply { isAccessible = true }
                     .set(app, RinApi(origin, origin, "fixture"))
                 setFixtureState(app, "account", Account("fixture", "Test fixture", listOf(Course("Fixture", "Fixture"))))
-                setFixtureState(app, "lectures", listOf(lecture))
-                setFixtureState(app, "content", mapOf(id to failed))
+                setFixtureState(app, "lectures", listOf(draft))
+                setFixtureState(app, "content", emptyMap<String, LectureContent>())
                 app.selected = id
             }
+            if (options.getString("reduced") == "true") {
+                // Reduced motion: the processing mark must hold still (no breathing) between two captures.
+                runOnMainSync { setFixtureState(app, "uploadingLectureId", id) }
+                awaitText("Sending your recording")
+                capture("reduced-a"); SystemClock.sleep(700); capture("reduced-b")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
+            // Real upload through the app's own code path; progress is sampled from real bytes written.
+            theme(app, 1)
+            runOnMainSync { app.sendRecording(draft, "Fixture") }
+            val samples = mutableListOf<Float>()
+            var frame = 0
+            val limit = SystemClock.elapsedRealtime() + 40000
+            while (SystemClock.elapsedRealtime() < limit && (app.uploadingLectureId != null || samples.isEmpty())) {
+                app.uploadProgress?.let { samples += it }
+                if (app.uploadProgress != null && frame < 3) capture("upload-live-${frame++}", settle = 0)
+                SystemClock.sleep(350)
+            }
+            result.putString("uploadProgressSamples", samples.joinToString(","))
+            check(samples.size >= 2 && samples == samples.sorted()) { "Upload progress should rise from real bytes: $samples" }
+            waitUntil { app.busy.isBlank() }
+            SystemClock.sleep(4500) // Let the first status poll land before the fixture states take over.
+            runOnMainSync { setFixtureState(app, "lectures", listOf(lecture)) }
+            val stages = listOf(
+                Triple("transcribing", emptyMap<String, LectureContent>(), "Step 2 of 3, Transcribing"),
+                Triple("writing", mapOf(id to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true)), "Step 3 of 3, Writing notes"),
+            )
+            for (theme in listOf(1, 2)) for ((name, content, announcement) in stages) {
+                runOnMainSync { setFixtureState(app, "themeMode", theme); setFixtureState(app, "content", content) }
+                awaitText(announcement)
+                check(nodes("Try again").isEmpty())
+                capture("stage-$name-$theme")
+            }
+            // Render check only: an injected 40% shows the partial arc, which the quick real upload never lingers on.
+            for (theme in listOf(1, 2)) {
+                runOnMainSync {
+                    setFixtureState(app, "themeMode", theme); setFixtureState(app, "content", emptyMap<String, LectureContent>())
+                    setFixtureState(app, "uploadingLectureId", id); setFixtureState(app, "uploadProgress", .4f)
+                }
+                awaitText("Step 1 of 3, Uploading")
+                capture("arc-40-$theme")
+            }
+            runOnMainSync { setFixtureState(app, "uploadProgress", null); setFixtureState(app, "uploadingLectureId", null) }
+            runOnMainSync { setFixtureState(app, "themeMode", 2); setFixtureState(app, "content", mapOf(id to failed)) }
             val spoken = "First, ATP stores usable energy in every cell. Second, cells spend it on active transport. " +
                 "Third, the supply is rebuilt constantly. Fourth, this synthetic text only tests the reveal."
             SystemClock.sleep(3500) // Lets the host recording settle before the entrance.
@@ -185,15 +231,18 @@ class StatusInstrumentation : Instrumentation() {
         (field.get(app) as androidx.compose.runtime.MutableState<Any?>).value = value
     }
 
+    private fun theme(app: MainActivity, mode: Int) = runOnMainSync { setFixtureState(app, "themeMode", mode) }
+
     private fun nodes(text: String): List<AccessibilityNodeInfo> {
         fun walk(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = buildList {
-            if (node.text?.contains(text) == true || node.contentDescription?.contains(text) == true) add(node)
+            if (node.text?.contains(text) == true || node.contentDescription?.contains(text) == true ||
+                node.stateDescription?.contains(text) == true) add(node)
             for (i in 0 until node.childCount) node.getChild(i)?.let { addAll(walk(it)) }
         }
         // Search every window: a system dialog can briefly become the active one.
         val roots = uiAutomation.windows.mapNotNull { it.root } + listOfNotNull(uiAutomation.rootInActiveWindow)
         return roots.flatMap(::walk).distinctBy { node ->
-            android.graphics.Rect().also(node::getBoundsInScreen).toShortString() + (node.text ?: node.contentDescription)
+            android.graphics.Rect().also(node::getBoundsInScreen).toShortString() + (node.text ?: node.contentDescription ?: node.stateDescription)
         }
     }
 

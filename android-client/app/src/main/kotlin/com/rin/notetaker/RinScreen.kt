@@ -795,7 +795,8 @@ private fun LectureStatus(app: MainActivity, lecture: Lecture, work: LectureWork
         else -> null
     }
     val result = app.content[lecture.id] ?: lecture.saved
-    RinLectureStatus(work, result?.transcriptComplete == true && result.transcript.isNotBlank(), retry, enabled = app.busy.isBlank())
+    RinLectureStatus(work, result?.transcriptComplete == true && result.transcript.isNotBlank(), retry, enabled = app.busy.isBlank(),
+        uploadProgress = app.uploadProgress)
 }
 
 @Composable

@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
     }
     internal var uploadingLectureId by mutableStateOf<String?>(null)
         private set
+    /** Fraction of the audio file actually sent so far; null whenever no upload bytes are moving. */
+    internal var uploadProgress by mutableStateOf<Float?>(null)
+        private set
     private val failedUploads = androidx.compose.runtime.mutableStateMapOf<String, String>()
     internal var busy by mutableStateOf("")
         private set
@@ -509,7 +512,7 @@ class MainActivity : ComponentActivity() {
                     updated = updated.copy(remoteId = client.createLecture(course))
                     store.save(updated)
                 }
-                client.sendLecture(updated.remoteId, store.audio(updated.id))
+                client.sendLecture(updated.remoteId, store.audio(updated.id)) { uploadProgress = it }
                 updated = updated.copy(submitted = true)
                 store.save(updated)
             }
@@ -666,6 +669,7 @@ class MainActivity : ComponentActivity() {
             } finally {
                 lectures = store.list()
                 uploadingLectureId = null
+                uploadProgress = null
                 busy = ""
             }
         }
