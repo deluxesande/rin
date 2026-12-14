@@ -36,4 +36,4 @@ def retry_paper(paper_id: str, student_id: str) -> dict | None:
         if retained:
             return {**result, "status": "queued"}
         return {**result, "status": "reselect", "upload": s3.presign_upload(job.object_key, settings.MAX_PAPER_BYTES)}
-    return {**result, "status": "changed"}
+    return {"status": "changed"}
