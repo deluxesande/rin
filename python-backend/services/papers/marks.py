@@ -9,8 +9,12 @@ import re
 from enum import StrEnum
 
 WORDS = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine ten".split())}
-TASK = re.compile(r"^\s*(?:task|question|section)\s+(\d+|[a-z]+)\b[^\n]*?\((\d+)\s*marks?\)\s*$", re.I | re.M)
-TOTAL = re.compile(r"\btotal(?:\s+marks?)?\s*[:=(]?\s*(\d+)\b", re.I)
+# Printed forms seen on real papers: "TASK TWO: ANALYSIS (5 Marks)", "QUESTION ONE [30 MARKS]", "QUESTION ONE (30MARKS)".
+TASK = re.compile(
+    r"^\s*(?:task|question|section)\s+(\d+|[a-z]+)\b[^\n]*?[(\[]\s*(\d+)\s*marks?\s*[)\]]\s*$", re.I | re.M
+)
+# The number must not continue as a table figure ("Total 1,050").
+TOTAL = re.compile(r"\btotal(?:\s+marks?)?\s*[:=(]?\s*(\d+)(?![\d,]|\.\d)", re.I)
 LEADING = re.compile(r"\d+")
 
 

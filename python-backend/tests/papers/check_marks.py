@@ -34,4 +34,15 @@ assert check_marks("", []) == Marks.UNAVAILABLE
 # 6. A paper total alone checks the sum; a task missing from the extraction fires.
 assert check_marks("Answer all.\nTotal marks: 30", [("1", 10), ("2", 20)]) == Marks.PASSED
 assert check_marks(PAPER, [("2a", 2), ("2b", 3)]) == Marks.FAILED
+# 7. Square-bracket and unspaced forms printed on real papers, and sub-marks in the same style.
+BRACKETS = "QUESTION ONE [30 MARKS]\n(a) Define a tree [10marks]\n(b) Prove it [20 marks]\nQUESTION TWO (20MARKS)\n(a) Sort [20 marks]\n"
+assert stated_totals(BRACKETS) == (None, {"1": 30, "2": 20})
+assert check_marks(BRACKETS, [("1a", 10), ("1b", 20), ("2a", 20)]) == Marks.PASSED
+assert check_marks(BRACKETS, [("1a", 10), ("1b", 10), ("2a", 20)]) == Marks.FAILED
+
+# 8. A table row is not a stated paper total, and a "carries" rule alone is unavailable (use a schema field later).
+assert stated_totals("Net pay\nTotal 1,050 2,713 1,650 8,925\nTotal, 8.5")[0] is None
+assert (
+    check_marks("Question ONE carries 30 marks, all other questions carry 20 marks", [("1", 30)]) == Marks.UNAVAILABLE
+)
 print("ok: marks check passes, fires on both directions, reports unavailable")

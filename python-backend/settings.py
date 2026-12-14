@@ -20,6 +20,9 @@ PAPER_OCR_ENABLED = os.environ.get("PAPER_OCR_ENABLED", "false") == "true"
 PAPER_TEXT_ENABLED = os.environ.get("PAPER_TEXT_ENABLED", "false") == "true"
 TEXT_PAGE_SHARE = float(os.environ.get("TEXT_PAGE_SHARE", "0.8"))  # share of pages with text
 TEXT_MIN_CHARS = int(os.environ.get("TEXT_MIN_CHARS", "200"))  # average characters per page
+# A page only counts as text above this many characters: scans carry page numbers or footers (a 95-page scan had text on
+# every page, median 24 characters), so "has any text" cannot tell them apart.
+TEXT_PAGE_MIN_CHARS = int(os.environ.get("TEXT_PAGE_MIN_CHARS", "50"))
 TEXT_MAX_PAGES = int(os.environ.get("TEXT_MAX_PAGES", "30"))  # longer papers keep the inline PDF, so the prompt stays bounded
 
 # --- AUTH (Better Auth in auth-service/, this API only verifies its JWTs) ---

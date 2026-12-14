@@ -63,14 +63,14 @@ def detect(pdf: bytes) -> Detection:
     if not pages:
         raise ValueError("Paper has no pages")
     texts = [page.strip() for page in pages]
-    text_pages = sum(1 for text in texts if text)
+    text_pages = sum(1 for text in texts if len(text) >= settings.TEXT_PAGE_MIN_CHARS)
     chars_per_page = sum(len(text) for text in texts) / len(texts)
     digital = (
         text_pages / len(texts) >= settings.TEXT_PAGE_SHARE
         and chars_per_page >= settings.TEXT_MIN_CHARS
         and len(texts) <= settings.TEXT_MAX_PAGES
     )
-    if text_pages == 0 and not has_images(pdf):
+    if not any(texts) and not has_images(pdf):
         raise BlankPaper("Paper has no content")  # nothing for any model to read
     text = "\n\n".join(f"[Page {number}]\n{page}" for number, page in enumerate(texts, start=1) if page)
     return Detection(Route.TEXT if digital else Route.PDF, len(texts), text_pages, text)

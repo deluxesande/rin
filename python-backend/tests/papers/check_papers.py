@@ -15,6 +15,7 @@ from services.db.engine import connection
 from services.db.models import Job, LecturerHint, Paper, Question, Student, Topic, Transcript
 from services.jobs.delete import delete_expired_jobs
 from services.papers.get import get_papers
+from services.papers.routes import failed_marks, route_counts
 from services.storage import s3
 from services.topics.get import get_topics
 from services.topics.update import recompute_stats
@@ -125,6 +126,8 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
         with connection() as db:
             row = db.execute(select(Paper.detected_route, Paper.extraction_route, Paper.marks_check).where(Paper.id == created["paper_id"])).one()
             assert tuple(row) == ("text", "ocr", "unavailable"), row  # the layer is digital, the route taken was the OCR fallback
+        assert {(r["detected"], r["taken"], r["marks"]) for r in route_counts()} == {("text", "ocr", "unavailable")}
+        assert failed_marks() == []
         found_topics = topics("CSC 2101", owner)
         trees = next(t for t in found_topics if t["name"] == "Trees")
         assert len(found_topics) == 2 and trees["frequency"] == 1 and trees["question_count"] == 2

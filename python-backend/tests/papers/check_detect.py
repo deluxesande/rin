@@ -22,6 +22,10 @@ assert "[Page 1]" in detect(text_pdf(["Page one", "Page two"])).text  # short la
 mixed = detect(text_pdf([long_text] + ["."] * 4))
 assert mixed.route is Route.PDF, mixed
 
+# 3b. A scan whose pages only carry a footer has text on every page but no text layer; it must not count as digital.
+footer = detect(text_pdf(["Page 1 of 3", "Page 2 of 3", "Page 3 of 3"]))
+assert footer.route is Route.PDF and footer.text_pages == 0, footer
+
 # 4. Short text under TEXT_MIN_CHARS is not a text layer.
 assert detect(text_pdf(["Page one", "Page two"])).route is Route.PDF
 
