@@ -69,11 +69,17 @@ Open **Account**, scroll down, and tap **Use dev account (skip sign-in)**. The s
 
 ### Over Wi-Fi
 
-Run this from the repository root, with the phone plugged in the first time or its address at hand:
+Enable **Developer options → Wireless debugging** on the phone once, pairing it if `adb devices` stays empty:
 
 ```sh
-just device          # uses the USB-attached phone's Wi-Fi address
-just device 192.168.1.50
+adb pair <ip>:<pairing-port>    # port and code come from the phone's pairing dialog
 ```
 
-It switches `adb` to TCP, reconnects by address, and sets up the tunnels. Unplug afterwards: the tunnel belongs to `adb` on the phone, so it stays up with the cable gone and the app talks to the laptop over Wi-Fi. It dies on phone reboot, `adb kill-server`, or a change of Wi-Fi network; rerun `just device`. The phone and laptop must share a network.
+Then, with no cable attached, run this from the repository root:
+
+```sh
+just device                     # finds the phone over mDNS, or switches a USB-attached one to TCP
+just device 192.168.100.190:5555
+```
+
+It reuses a live connection first, otherwise discovers the phone over mDNS, otherwise switches a USB-attached phone to TCP and reads its Wi-Fi address. The tunnel belongs to `adb` on the phone, so the app reaches the laptop over Wi-Fi. It dies on phone reboot, `adb kill-server`, or a change of Wi-Fi network; rerun `just device`. The phone and laptop must share a network.
