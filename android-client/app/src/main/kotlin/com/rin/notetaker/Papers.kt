@@ -235,6 +235,7 @@ private fun PaperList(app: MainActivity, data: HomeData, unit: String) {
     } else PaperGrid(papers) { paper, cell ->
         Column(cell) {
             ExamPage(paper, Modifier.fillMaxWidth().paperQuestionsLink(paper, app))
+            PaperRetryButton(paper, app)
         }
     }
 }
@@ -298,7 +299,27 @@ internal fun PaperRow(paper: PaperRow, course: String?, app: MainActivity) {
                 if (state != PaperState.Ready) Text(state.label, style = MaterialTheme.typography.labelMedium, color = if (state == PaperState.Failed) colors.error else colors.onSurfaceVariant)
             }
         }
+        PaperRetryButton(paper, app)
     }
+}
+
+@Composable
+private fun PaperRetryButton(paper: PaperRow, app: MainActivity) {
+    if (!offersPaperRetry(paper)) return
+    RinButton(if (app.recoveringPaperId == paper.id) "Retrying…" else "Retry", { app.recoverPaper(paper) },
+        enabled = app.recoveringPaperId == null, kind = RinButtonKind.Text)
+}
+
+@Composable
+internal fun PaperReselectDialog(app: MainActivity) {
+    val paper = app.paperToReselect ?: return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = app::dismissPaperReselect,
+        title = { Text("Choose the PDF again") },
+        text = { Text("Rin no longer has a usable file for ${paper.title.ifBlank { "this paper" }}. Choose the original PDF to retry the same paper.") },
+        confirmButton = { RinButton("Choose PDF", app::chooseReplacementPdf, kind = RinButtonKind.Text) },
+        dismissButton = { RinButton("Cancel", app::dismissPaperReselect, kind = RinButtonKind.Text) },
+    )
 }
 
 // ---- Add paper ----

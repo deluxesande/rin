@@ -272,10 +272,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** A chosen PDF copied into the app's cache, with the ticket once the server has registered it. */
-    private class PendingPaper(val unit: String, val year: Int, val name: String, val file: File, var ticket: RinApi.UploadTicket? = null) {
-        var ticketAt = 0L
-        var lastStage: PaperProblem? = null
-    }
+    private class PendingPaper(val unit: String, val year: Int, val name: String, val file: File, var ticket: RinApi.UploadTicket? = null)
 
     internal var paperAddOpen by mutableStateOf(false)
         private set
@@ -345,7 +342,68 @@ class MainActivity : ComponentActivity() {
         val client = api ?: return
         val pending = pendingPaper ?: return backToPaperForm()
         if (paperAdd is PaperAdd.Sending) return
+        val ticket = pending.ticket
+        if (!pending.file.isFile && ticket != null) {
+            closeAddPaper()
+            recoverPaper(PaperRow(ticket.paperId, pending.year, pending.name, "uploading", canRetry = true))
+            return
+        }
         jobs.launch { sendPaper(client, pending) }
+    }
+
+    internal var recoveringPaperId by mutableStateOf<String?>(null)
+        private set
+    internal var paperToReselect by mutableStateOf<PaperRow?>(null)
+        private set
+    private var requestedPaper: PaperRow? = null
+    private val pickReplacementPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val paper = requestedPaper
+        requestedPaper = null
+        if (uri != null && paper != null) recoverPaper(paper, uri)
+    }
+
+    internal fun chooseReplacementPdf() {
+        requestedPaper = paperToReselect ?: return
+        dismissPaperReselect()
+        pickReplacementPdf.launch(arrayOf("application/pdf"))
+    }
+
+    internal fun dismissPaperReselect() { paperToReselect = null }
+
+    internal fun recoverPaper(paper: PaperRow, uri: android.net.Uri? = null) {
+        val client = api ?: return
+        if (!offersPaperRetry(paper) || recoveringPaperId != null) return
+        recoveringPaperId = paper.id
+        jobs.launch {
+            try {
+                val needsFile = withContext(Dispatchers.IO) {
+                    val retry = client.retryPaper(paper.id)
+                    val ticket = retry.ticket ?: return@withContext false
+                    if (uri == null) return@withContext true
+                    val replacement = copyPdf(uri, "", paper.year, displayName(uri)).file
+                    try {
+                        client.uploadPaper(ticket, replacement)
+                        client.confirmUploaded(retry.jobId)
+                    } finally {
+                        replacement.delete()
+                    }
+                    false
+                }
+                if (api !== client) return@launch
+                if (needsFile) paperToReselect = paper else {
+                    showToast(ToastKind.Success)
+                    loadHome(force = true)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: PaperException) {
+                if (api === client) message = paperFailureCopy(error.problem).heading
+            } catch (_: Exception) {
+                if (api === client) message = "Couldn’t retry this paper. Check your connection and try again."
+            } finally {
+                recoveringPaperId = null
+            }
+        }
     }
 
     private suspend fun sendPaper(client: RinApi, pending: PendingPaper) {
@@ -353,14 +411,14 @@ class MainActivity : ComponentActivity() {
         var stage = PaperProblem.Register
         try {
             withContext(Dispatchers.IO) {
-                // A registered paper keeps its ticket, so a quick retry doesn't create a second paper. The signed form
-                // lasts 30 minutes, so an old ticket is replaced; the earlier paper then stays "Upload didn't finish".
-                if (pending.ticket != null && !ticketUsable(android.os.SystemClock.elapsedRealtime() - pending.ticketAt)) pending.ticket = null
-                // Shortcut: if registering succeeded but its response was lost, a retry registers again and the course gets a duplicate.
-                if (pending.ticket == null && pending.lastStage == PaperProblem.Register) android.util.Log.w("RinPapers", "Retrying registration; a duplicate paper is possible if the first response was lost")
-                val ticket = pending.ticket ?: client.createPaper(pending.unit, pending.year, pending.name).also {
-                    pending.ticket = it
-                    pending.ticketAt = android.os.SystemClock.elapsedRealtime()
+                val registered = pending.ticket
+                val ticket = if (registered == null) {
+                    client.createPaper(pending.unit, pending.year, pending.name).also { pending.ticket = it }
+                } else {
+                    stage = PaperProblem.Upload
+                    val retry = client.retryPaper(registered.paperId)
+                    check(retry.jobId == registered.jobId)
+                    retry.ticket ?: return@withContext
                 }
                 stage = PaperProblem.Upload
                 client.uploadPaper(ticket, pending.file) { sent ->
@@ -377,7 +435,6 @@ class MainActivity : ComponentActivity() {
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            pending.lastStage = stage
             paperAdd = PaperAdd.Failed(pending.unit, pending.name, stage)
         }
     }
@@ -769,6 +826,8 @@ class MainActivity : ComponentActivity() {
         closeTopic()
         closePaper()
         closeAddPaper()
+        dismissPaperReselect()
+        requestedPaper = null
         currentCourse = null
         selected = null
         content = savedContent()

@@ -234,6 +234,7 @@ internal fun RinScreen(app: MainActivity) {
         if (app.micPickerOpen) RinMicSheet(remember { app.micChoices() }, app.micKey, app::chooseMic, app::dismissMicPicker)
         if (app.shortRecording != null) RinShortRecordingSheet(app::keepShortRecording, app::discardShortRecording)
         if (BuildConfig.DEBUG && app.showMicReadout && recording != null) MicReadout(app, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
+        PaperReselectDialog(app)
         RinToastHost(app.toast, app::dismissToast, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
       }
     }

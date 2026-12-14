@@ -151,12 +151,15 @@ class PastPapersTest {
         assertTrue(paperFailureCopy(PaperProblem.TooLarge).detail.contains("20 MB"))
     }
 
-    @Test fun `a signed upload ticket is reused only while it is fresh`() {
-        assertTrue(ticketUsable(0))
-        assertTrue(ticketUsable(24 * 60_000L))
-        assertFalse(ticketUsable(25 * 60_000L))
-        assertFalse(ticketUsable(31 * 60_000L))
-        assertFalse(ticketUsable(-1))
+    @Test fun `retry is shown only for a recoverable paper the server allows`() {
+        val rows = parsePapers(JSONArray("""[
+            {"id":"failed","status":"failed","can_retry":true},
+            {"id":"unfinished","status":"uploading","can_retry":true},
+            {"id":"foreign","status":"failed","can_retry":false},
+            {"id":"legacy","status":"uploading"},
+            {"id":"ready","status":"done","can_retry":true}
+        ]"""))
+        assertEquals(listOf("failed", "unfinished"), rows.filter(::offersPaperRetry).map { it.id })
     }
 
     @Test fun `polling is slow and bounded`() {

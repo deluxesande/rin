@@ -211,6 +211,22 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         return UploadTicket(body.getJSONObject("upload"), body.getString("paper_id"), UUID.fromString(body.getString("job_id")).toString())
     }
 
+    internal class PaperRetry(val jobId: String, val ticket: UploadTicket?)
+
+    fun retryPaper(paperId: String): PaperRetry {
+        val id = UUID.fromString(paperId).toString()
+        val body = post("/papers/$id/retry", "Retry paper", JSONObject())
+        require(body.getString("paper_id") == id)
+        val jobId = UUID.fromString(body.getString("job_id")).toString()
+        val status = body.getString("status")
+        val ticket = when (status) {
+            "reselect" -> UploadTicket(body.getJSONObject("upload"), id, jobId)
+            "queued", "processing", "done" -> null
+            else -> error("Unexpected paper retry state")
+        }
+        return PaperRetry(jobId, ticket)
+    }
+
     fun uploadPaper(ticket: UploadTicket, pdf: File, onProgress: (Float) -> Unit = {}) =
         upload(ticket.form, pdf, "paper.pdf", "application/pdf", onProgress)
 

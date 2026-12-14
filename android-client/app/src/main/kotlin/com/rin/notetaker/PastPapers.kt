@@ -11,7 +11,7 @@ internal class Topic(
     val likelyScore: Double, val lecturerHints: Int, val questions: Int,
 )
 
-internal class PaperRow(val id: String, val year: Int, val title: String, val status: String, val preview: String = "")
+internal class PaperRow(val id: String, val year: Int, val title: String, val status: String, val preview: String = "", val canRetry: Boolean = false)
 
 /** One course's topics plus its papers; the processed ones are the denominator of "in 4 of 5 papers". */
 internal class UnitRevision(val unitId: String, val topics: List<Topic>, val papers: List<PaperRow>)
@@ -47,7 +47,7 @@ internal fun parseTopics(rows: JSONArray, unitId: String): List<Topic> = List(ro
 
 internal fun parsePapers(rows: JSONArray): List<PaperRow> = List(rows.length()) { i ->
     val row = rows.getJSONObject(i)
-    PaperRow(row.getString("id"), row.optInt("year"), row.text("title"), row.text("status"), row.text("preview").take(280))
+    PaperRow(row.getString("id"), row.optInt("year"), row.text("title"), row.text("status"), row.text("preview").take(280), row.optBoolean("can_retry"))
 }
 
 internal fun parseTopicDetail(body: JSONObject): TopicDetail = TopicDetail(
@@ -143,7 +143,7 @@ internal fun topicsFor(units: List<UnitRevision>, unitId: String?, limit: Int = 
     rankTopics(units.filter { unitId == null || it.unitId == unitId }, limit)
 
 /** A signed upload form lasts 30 minutes; reuse a ticket only while it is comfortably inside that. */
-internal fun ticketUsable(ageMs: Long): Boolean = ageMs in 0 until 25 * 60_000L
+internal fun offersPaperRetry(paper: PaperRow): Boolean = paper.canRetry && paper.status in setOf("failed", "uploading")
 
 /** How long and how often Papers looks again while a paper is being read. */
 internal const val PAPER_POLL_MS = 15_000L
