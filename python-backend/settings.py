@@ -15,6 +15,15 @@ MAX_SEGMENTS = 500
 PAPER_SUFFIXES = {".pdf"}
 MAX_PAPER_QUESTIONS = 500  # checked after Gemini answers: a bound in the schema it sees is rejected
 MAX_PAPER_BYTES = 20 * 1024 * 1024  # a scanned 10 page paper is a few MB; Gemini takes inline PDFs up to 20 MB
+PAPER_OCR_ENABLED = os.environ.get("PAPER_OCR_ENABLED", "false") == "true"
+# Routing: a paper is sent as its text layer only when it is mostly digital (see services/papers/detect.py).
+# Rollout step 1 keeps this false: the route is recorded but Gemini still gets the PDF. Turn it on once recorded routes look right.
+PAPER_TEXT_ENABLED = os.environ.get("PAPER_TEXT_ENABLED", "false") == "true"
+TEXT_PAGE_SHARE = float(os.environ.get("TEXT_PAGE_SHARE", "0.8"))  # share of pages with text
+TEXT_MIN_CHARS = int(os.environ.get("TEXT_MIN_CHARS", "200"))  # average characters per page
+# A page counts as text above this many characters: scans carry footers, so "any text" is not enough (PR #21).
+TEXT_PAGE_MIN_CHARS = int(os.environ.get("TEXT_PAGE_MIN_CHARS", "50"))
+TEXT_MAX_PAGES = int(os.environ.get("TEXT_MAX_PAGES", "30"))  # longer papers keep the inline PDF, so the prompt stays bounded
 
 # --- AUTH (Better Auth in auth-service/, this API only verifies its JWTs) ---
 # JWKS of the auth service (inside Compose: http://auth:3000/api/auth/jwks). Issuer and audience are its BETTER_AUTH_URL.

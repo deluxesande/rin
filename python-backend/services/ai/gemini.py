@@ -30,10 +30,11 @@ def client() -> genai.Client:
 
 
 def generate[T: BaseModel](
-    prompt: str, schema: type[T], *, system: str = "", model: str | None = None, pdf: bytes | None = None
+    prompt: str, schema: type[T], *, system: str = "", model: str | None = None, pdf: bytes | None = None,
+    temperature: float = 0.2,
 ) -> T:
     # Structured output: Gemini fills the Pydantic schema, so callers never parse free text
-    # A PDF goes in inline (Gemini reads scanned pages too, so no local PDF parsing)
+    # Gemini can read scanned pages when the caller attaches a PDF.
     contents: list = [types.Part.from_bytes(data=pdf, mime_type="application/pdf")] if pdf else []
     contents.append(prompt)
     response = client().models.generate_content(
@@ -43,7 +44,7 @@ def generate[T: BaseModel](
             system_instruction=system or None,
             response_mime_type="application/json",
             response_schema=schema,
-            temperature=0.2,  # extraction and grounded answers, not creativity
+            temperature=temperature,  # extraction and grounded answers, not creativity
         ),
     )
     if not isinstance(response.parsed, schema):

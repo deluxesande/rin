@@ -121,6 +121,9 @@ services:
 
   workers:
     <<: *backend
+    volumes:
+      - .:/app
+      - liteparse-models:/root/.cache/liteparse/models
     # Restarts the workers on any Python change, so no worker keeps running old code
     command: watchfiles --filter python "python -m workers" .
     restart: unless-stopped
@@ -131,3 +134,4 @@ services:
 volumes:
   pgdata:
   miniodata:
+  liteparse-models:
