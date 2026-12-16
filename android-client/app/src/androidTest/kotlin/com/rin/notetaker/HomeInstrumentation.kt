@@ -52,7 +52,12 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
             )
             seeds.forEach { (lecture, file) -> file.copyTo(store.audio(lecture.id), overwrite = true); store.save(lecture); ids += lecture.id }
             runOnMainSync { setState(app, "lectures", store.list()) }
-            runOnMainSync { app.devSignIn(origin) }
+            // Sign in in memory only: the debug dev sign-in would overwrite the app's saved server address.
+            runOnMainSync {
+                MainActivity::class.java.getDeclaredField("api").apply { isAccessible = true }.set(app, RinApi(origin, origin, "dev-student"))
+                setState(app, "account", Account("dev-student", "Dev Student", listOf(Course("CSC 2101", "Data Structures"), Course("MAT 1100", "Calculus"))))
+                app.loadHome(force = true)
+            }
             waitUntil { app.home != null }
             SystemClock.sleep(1500) // previews and durations settle
             if (options.getString("partial") == "true") {
@@ -67,6 +72,67 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
                 return outcome to result
             }
 
+            if (options.getString("phase3b") == "true") {
+                val originalLayout = app.papersListView
+                try {
+                    runOnMainSync { setState(app, "papersListView", false) }
+                    for ((theme, tag) in listOf(1 to "light", 2 to "dark")) {
+                        runOnMainSync { setState(app, "themeMode", theme) }
+                        tapDescription("Papers"); awaitText("Binary search trees")
+                        tapDescription("See all past papers"); awaitText("2 papers"); SystemClock.sleep(500); capture("p3b-folders-$tag")
+                        tapText("Data Structures"); awaitText("Define a tree"); SystemClock.sleep(500); capture("p3b-grid-$tag")
+                        tapDescription("List view"); awaitText("Upload didn’t finish"); capture("p3b-list-$tag")
+                        back(); awaitText("2 papers")
+                        tapText("Data Structures"); awaitText("Upload didn’t finish") // list mode retained
+                        tapDescription("Grid view"); back(); back(); back(); awaitText("What to revise next")
+                    }
+                } finally { runOnMainSync { app.setPapersLayout(originalLayout) } }
+                outcome = Activity.RESULT_OK
+                return outcome to result
+            }
+
+            if (options.getString("phase3") == "true") {
+                fun tag(theme: Int) = if (theme == 1) "light" else "dark"
+                fun both(name: String, wait: String? = null) {
+                    for (theme in listOf(1, 2)) {
+                        runOnMainSync { setState(app, "themeMode", theme) }
+                        SystemClock.sleep(500); wait?.let { awaitText(it) }; capture("p3-$name-${tag(theme)}")
+                    }
+                    runOnMainSync { setState(app, "themeMode", 1) }
+                }
+                val good = File(targetContext.cacheDir, "good-paper.pdf").apply { writeBytes("%PDF-1.4\n".toByteArray() + ByteArray(300_000) { (it % 97).toByte() } + "\n%%EOF".toByteArray()) }
+                val fake = File(targetContext.cacheDir, "fake-paper.pdf").apply { writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47) + ByteArray(2000)) }
+                try {
+                    runOnMainSync { setState(app, "themeMode", 1) }
+                    awaitText("What to revise next"); both("home")
+                    tapDescription("Papers"); awaitText("Binary search trees"); both("papers-topics", "Binary search trees")
+                    check(nodes("Record lecture").isEmpty()) { "The mic is hidden on Papers" }
+                    tapText("CSC 2101"); SystemClock.sleep(700); both("papers-filtered")
+                    tapDescription("See all past papers"); awaitText("2024"); both("papers-list")
+                    back(); awaitText("Binary search trees"); tapDescription("See all topics"); tapText("Binary search trees"); awaitText("Explain how a binary search tree"); both("topic-questions"); back(); back(); awaitText("Add paper")
+                    // Add paper: the form, then each way it can stop, then success.
+                    tapDescription("Add paper"); awaitText("Add a past paper"); both("add-form")
+                    runOnMainSync { app.addCourse("PHY 1200", "Physics") {} }; waitUntil { app.busy.isBlank() }; awaitText("Physics"); both("add-form-new-course")
+                    runOnMainSync { app.startPaperUpload("CSC 2101", 2025, android.net.Uri.fromFile(fake)) }
+                    awaitText("That isn’t a PDF"); both("add-not-pdf")
+                    tapText("Choose another file"); awaitText("Add a past paper")
+                    runOnMainSync { app.startPaperUpload("CSC 2101", 2025, android.net.Uri.fromFile(good)) }
+                    awaitText("Couldn’t send your paper"); both("add-upload-failed")
+                    tapText("Try again"); awaitText("Getting it safely over"); both("add-sending")
+                    awaitText("Sent to CSC 2101"); both("add-sent")
+                    tapText("Done"); awaitText("Add paper"); SystemClock.sleep(600); tapDescription("See all past papers"); awaitText("good-paper.pdf"); both("papers-reading")
+                    waitUntil { nodes("Reading").isEmpty() }; both("papers-ready")
+                    // The lecture page: the same small orb while processing, and the same small disc on a failure.
+                    runOnMainSync { app.openLecture(seeds[0].first) }
+                    awaitText("Checking in on it"); both("lecture-checking")
+                    runOnMainSync { setState(app, "content", mapOf("seed-1" to LectureContent("queued", "", "", "A synthetic transcript.", transcriptComplete = true))) }
+                    awaitText("Pulling it together"); both("lecture-processing")
+                    runOnMainSync { setState(app, "content", mapOf("seed-1" to LectureContent("failed", "", "", "A synthetic transcript.", canRetryNotes = true, transcriptComplete = true))) }
+                    awaitText("Couldn’t make notes"); both("lecture-failed")
+                } finally { good.delete(); fake.delete() }
+                outcome = Activity.RESULT_OK
+                return outcome to result
+            }
             if (options.getString("phase2") == "true") {
                 runOnMainSync { app.createFolder("Study group", 2) } // a local-only folder: no course, so no topics or papers
                 for (theme in listOf(1, 2)) {
@@ -140,6 +206,7 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
             outcome = Activity.RESULT_OK
         } catch (error: Throwable) {
             runCatching { capture("failure") }
+            runCatching { result.putString("addPaperNodes", nodes("Add paper").joinToString(" || ") { "text=${it.text} desc=${it.contentDescription} click=${it.isClickable} class=${it.className}" }) }
             result.putString("failure", error.stackTraceToString())
             runCatching {
                 fun walk(n: AccessibilityNodeInfo, out: MutableList<String>) {
@@ -189,12 +256,20 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
         SystemClock.sleep(700)
     }
 
-    private fun tapText(text: String) = tap(checkNotNull(nodes(text).firstOrNull { it.text?.contains(text) == true } ?: nodes(text).firstOrNull()) { "No node: $text" })
+    private fun tapText(text: String) { waitUntil { nodes(text).isNotEmpty() }; tap(checkNotNull(nodes(text).firstOrNull { it.text?.contains(text) == true } ?: nodes(text).firstOrNull()) { "No node: $text" }) }
 
     /** Taps the node with this exact description, e.g. a bottom tab, whose label is its description. */
     private fun tapDescription(description: String) {
-        val node = checkNotNull(nodes(description).firstOrNull { it.contentDescription?.contains(description) == true }) { "No control: $description" }
+        waitUntil { nodes(description).isNotEmpty() }
+        val node = checkNotNull(nodes(description).firstOrNull { it.contentDescription?.contains(description) == true || it.text?.toString() == description }) { "No control: $description" }
         tap(generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node)
+    }
+
+    /** Taps the [index]th node whose text is exactly [text] (the same label can appear in a header, a segment and a tab). */
+    private fun tapExact(text: String, index: Int) {
+        waitUntil { nodes(text).count { it.text?.toString() == text } > index }
+        val hits = nodes(text).filter { it.text?.toString() == text }
+        tap(checkNotNull(hits.getOrNull(index)) { "No node #$index with text $text" })
     }
 
     private fun back() { uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close(); SystemClock.sleep(700) }
@@ -203,8 +278,11 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
 
     private fun capture(name: String) {
         SystemClock.sleep(500)
-        val bitmap = checkNotNull(uiAutomation.takeScreenshot())
-        File(targetContext.cacheDir, "rin-home-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        bitmap.recycle()
+        // takeScreenshot occasionally returns null right after a state change; try a few times before giving up.
+        var bitmap: Bitmap? = null
+        repeat(6) { if (bitmap == null) { bitmap = uiAutomation.takeScreenshot(); if (bitmap == null) SystemClock.sleep(400) } }
+        val shot = checkNotNull(bitmap) { "No screenshot available" }
+        File(targetContext.cacheDir, "rin-home-$name.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        shot.recycle()
     }
 }

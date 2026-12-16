@@ -382,6 +382,20 @@ internal fun RinSettingRow(label: String, detail: String? = null, onClick: (() -
     }
 }
 
+/** Working and failure visuals come in two sizes: a status block on a page, and a smaller one inside cards and rows. */
+internal val StatusMark = 56.dp
+internal const val StatusOrbRadius = 13f
+internal val CardMark = 40.dp
+internal const val CardOrbRadius = 9f
+
+/** The quiet leading tile of a paper or topic row: one standard Reicon glyph, or [content] such as a still orb while a paper is read. */
+@Composable
+internal fun RowTile(icon: String, container: Color = MaterialTheme.colorScheme.surfaceContainer, content: (@Composable () -> Unit)? = null) {
+    Box(Modifier.size(CardMark).clip(RoundedCornerShape(12.dp)).background(container), contentAlignment = Alignment.Center) {
+        if (content != null) content() else Glyph(icon, tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp)
+    }
+}
+
 private class ProcessingPalette(val highlight: Color, val light: Color, val body: Color, val edge: Color)
 
 // A calm warm disc shaded like the orb. The glyph is a standard Reicon, so the state reads at a glance.
@@ -390,24 +404,28 @@ private val failureLight = FailureDisc(ProcessingPalette(Color(0xFFFFF0E9), Colo
 private val failureDark = FailureDisc(ProcessingPalette(Color(0xFF8A5042), Color(0xFF6D392D), Color(0xFF572C23), Color(0xFF3D1F19)), Color(0xFFFFDCCF))
 
 @Composable
-private fun RinFailureMark(work: LectureWork) {
+private fun RinFailureMark(work: LectureWork) = RinFailureDisc(when (work) {
+    LectureWork.UploadFailed -> "cloudError"
+    LectureWork.NotesFailed -> "documentError"
+    else -> "warning"
+})
+
+/** A standard Reicon glyph on the warm disc shaded like the orb; it settles once and holds still with animations off. */
+@Composable
+internal fun RinFailureDisc(icon: String, size: androidx.compose.ui.unit.Dp = StatusMark) {
     val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val arrival = remember(work) { Animatable(0f) }
+    val arrival = remember(icon) { Animatable(0f) }
     LaunchedEffect(arrival) {
         if (motionScale?.scaleFactor == 0f) arrival.snapTo(1f)
         else arrival.animateTo(1f, tween(240, easing = settle))
     }
     val disc = if (rinDark()) failureDark else failureLight
-    val icon = when (work) {
-        LectureWork.UploadFailed -> "cloudError"
-        LectureWork.NotesFailed -> "documentError"
-        else -> "warning"
-    }
-    Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(96.dp)) {
+    val k = size.value / 96f
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
             val p = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
-            val r = (26f + 2f * p).dp.toPx()
-            val halo = (46f - 6f * p).dp.toPx()
+            val r = ((26f + 2f * p) * k).dp.toPx()
+            val halo = ((46f - 6f * p) * k).dp.toPx()
             drawCircle(Brush.radialGradient(0f to disc.palette.body.copy(alpha = .30f * p), 1f to Color.Transparent,
                 center = center, radius = halo), halo, center)
             val lit = Offset(center.x - .3f * r, center.y - .34f * r)
@@ -417,14 +435,14 @@ private fun RinFailureMark(work: LectureWork) {
         Box(Modifier.graphicsLayer {
             val p = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
             alpha = p
-            translationY = 4.dp.toPx() * (1f - p)
-        }) { Glyph(icon, tint = disc.glyph, size = 28.dp) }
+            translationY = 3.dp.toPx() * (1f - p)
+        }) { Glyph(icon, tint = disc.glyph, size = (28f * k).dp) }
     }
 }
 
 /** One quiet line under the working orb. Changes only on real stage or stall changes, cross-fading with a small rise and a hint of blur. */
 @Composable
-private fun RinProcessingLine(step: Int?, uploadProgress: Float?) {
+internal fun RinProcessingLine(step: Int?, uploadProgress: Float?) {
     val reduced = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
     // New upload bytes or a new stage restart the stall clock, so the reassurance only follows a real standstill.
     val stallKey = step to uploadProgress?.let { (it * 100).toInt() }
@@ -468,8 +486,8 @@ internal fun RinLectureStatus(
     val working = work == LectureWork.Uploading || work == LectureWork.Processing
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (working) {
-            ProcessingOrb(orbMotion(step, uploadProgress.takeIf { work == LectureWork.Uploading }), rinDark(), Modifier.size(96.dp))
-            Spacer(Modifier.height(6.dp))
+            ProcessingOrb(orbMotion(step, uploadProgress.takeIf { work == LectureWork.Uploading }), rinDark(), Modifier.size(StatusMark), radiusDp = StatusOrbRadius)
+            Spacer(Modifier.height(2.dp))
             RinProcessingLine(step, uploadProgress.takeIf { work == LectureWork.Uploading })
             return@Column
         }

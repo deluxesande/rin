@@ -134,6 +134,21 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun topicDetail(id: String): TopicDetail = parseTopicDetail(JSONObject(get("/topics/${UUID.fromString(id)}?limit=100")))
 
+    fun paperQuestions(id: String): List<TopicQuestion> {
+        val paperId = UUID.fromString(id).toString()
+        return buildList {
+            for (offset in 0..500 step 100) {
+                val body = JSONObject(get("/papers/$paperId/questions?limit=100&offset=$offset"))
+                require(body.getString("id") == paperId)
+                val page = parseQuestions(body.getJSONArray("questions"), paperId)
+                addAll(page)
+                if (page.size < 100) break
+            }
+        }
+    }
+
+    fun paperJobStatus(jobId: String): String = JSONObject(get("/jobs/${UUID.fromString(jobId)}")).getString("status")
+
     private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
     private fun token(): String {
@@ -187,7 +202,43 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         }
     }
 
-    private fun upload(form: JSONObject, audio: File, onProgress: (Float) -> Unit) {
+    /** A signed form from the server: where to send the file and the fields that must precede it. */
+    internal class UploadTicket(val form: JSONObject, val paperId: String = "", val jobId: String = "")
+
+    /** Registers a past paper (a new paper each call, so callers keep the ticket instead of registering again). */
+    fun createPaper(unit: String, year: Int, filename: String): UploadTicket {
+        val body = post("/papers", "Add paper", JSONObject().put("unit_id", unit).put("year", year).put("filename", filename))
+        return UploadTicket(body.getJSONObject("upload"), body.getString("paper_id"), UUID.fromString(body.getString("job_id")).toString())
+    }
+
+    internal class PaperRetry(val jobId: String, val ticket: UploadTicket?)
+
+    fun retryPaper(paperId: String): PaperRetry {
+        val id = UUID.fromString(paperId).toString()
+        val body = post("/papers/$id/retry", "Retry paper", JSONObject())
+        require(body.getString("paper_id") == id)
+        val jobId = UUID.fromString(body.getString("job_id")).toString()
+        val status = body.getString("status")
+        val ticket = when (status) {
+            "reselect" -> UploadTicket(body.getJSONObject("upload"), id, jobId)
+            "queued", "processing", "done" -> null
+            else -> error("Unexpected paper retry state")
+        }
+        return PaperRetry(jobId, ticket)
+    }
+
+    fun uploadPaper(ticket: UploadTicket, pdf: File, onProgress: (Float) -> Unit = {}) =
+        upload(ticket.form, pdf, "paper.pdf", "application/pdf", onProgress)
+
+    /** Queues the uploaded file for the worker. */
+    fun confirmUploaded(jobId: String) {
+        post("/jobs/${UUID.fromString(jobId)}/uploaded", "Confirm upload", JSONObject())
+    }
+
+    private fun upload(form: JSONObject, audio: File, onProgress: (Float) -> Unit) =
+        upload(form, audio, "lecture.m4a", "audio/mp4", onProgress)
+
+    private fun upload(form: JSONObject, audio: File, fileName: String, contentType: String, onProgress: (Float) -> Unit) {
         val connection = connect(form.getString("url"))
         val boundary = "rin-${UUID.randomUUID()}"
         val fields = form.getJSONObject("fields")
@@ -196,8 +247,8 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
                 require(key.matches(Regex("[A-Za-z0-9_-]+"))) { "The server gave an invalid upload field." }
                 append("--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n${fields.getString(key)}\r\n")
             }
-            append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"lecture.m4a\"\r\n")
-            append("Content-Type: audio/mp4\r\n\r\n")
+            append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$fileName\"\r\n")
+            append("Content-Type: $contentType\r\n\r\n")
         }.toByteArray(Charsets.UTF_8)
         val footer = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
         try {
