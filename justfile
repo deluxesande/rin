@@ -1,13 +1,38 @@
+adb := `command -v adb || echo "${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb"`
+
+# List attached devices (USB and Wi-Fi).
+devices:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec "{{adb}}" devices
+
+# Plugged in once: switch adbd to TCP and print the phone's Wi-Fi address.
+usb:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    adb="{{adb}}"
+    serial=$("$adb" devices | awk -F'\t' '$2 == "device" && $1 !~ /:/ {print $1; exit}')
+    [[ -n $serial ]] || { echo "no phone on USB: plug it in and accept the debugging prompt"; exit 1; }
+    "$adb" tcpip 5555 >/dev/null
+    sleep 2
+    host=$("$adb" -s "$serial" shell ip -4 addr show wlan0 | awk '/inet /{sub(/\/.*/, "", $2); print $2; exit}')
+    [[ -n $host ]] || { echo "could not read wlan0 address: is Wi-Fi on?"; exit 1; }
+    echo "phone $host -> run: just device $host"
+
 # Connect the test phone over Wi-Fi and point its debug build here. Usage: just device [phone-ip]
 device ip="":
     #!/usr/bin/env bash
     set -euo pipefail
-    adb="${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb"
-    command -v adb >/dev/null 2>&1 && adb=adb
-    target="${1:-}"
+    adb="{{adb}}"
+    target="{{ip}}"
 
-    # Already connected over Wi-Fi.
-    [[ -n $target ]] || target=$("$adb" devices | awk -F'\t' '$2 == "device" && $1 ~ /:[0-9]+$/ {print $1; exit}')
+    # Explicit address: connect to it (adb defaults to :5555).
+    if [[ -n $target ]]; then
+        timeout 20 "$adb" connect "$target" >/dev/null || { echo "cannot reach $target (default port 5555). Wireless debugging uses a random port: run 'just devices' to see it, or plug in once and run 'just usb'"; exit 1; }
+    else
+        # Already connected over Wi-Fi.
+        target=$("$adb" devices | awk -F'\t' '$2 == "device" && $1 ~ /:[0-9]+$/ {print $1; exit}')
+    fi
 
     # Wireless debugging or a previous `adb tcpip` advertises itself over mDNS.
     if [[ -z $target ]]; then
