@@ -1,11 +1,9 @@
 # Rin
 
-Rin helps university students revise by connecting past-paper questions to lecture explanations from the same unit.
-
 ## Language
 
 **Unit**:
-A university module identified by a unit code. A unit is the shared context for its past papers, topics, and lectures.
+A student's workspace for a university module, identified by a unit code. It groups that student's past papers, topics, and lectures.
 
 **Topic**:
 A subject taught within a **Unit**, such as binary search. It can connect a past-paper question to material from a lecture.

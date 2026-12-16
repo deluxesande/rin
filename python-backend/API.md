@@ -1,10 +1,10 @@
 # Rin API reference
 
-What every endpoint does, what it checks, what it changes, and what it returns. Interactive docs are at `/docs` while the API runs; the Postman collection is `postman/Rin.postman_collection.json`.
+Endpoint contracts and processing behavior. For manual requests, use the [Postman collection](postman/Rin.postman_collection.json).
 
 ## The big picture
 
-A student records a lecture on a client (Android now; Windows and web later). The lecture is one **transcript**, uploaded as 5-10 minute **segments**. The audio never passes through the API: the client asks the API where to upload a segment, sends the file straight to storage (MinIO, S3-compatible), then tells the API it is there. A worker process cleans the audio, cuts it into speech chunks, transcribes them offline with Vosk, and stores the chunks and the text.
+A lecture is one **transcript**, with audio uploaded in **segments**. Audio files go directly to S3-compatible storage (MinIO), not through the API.
 
 ```
 POST /units                          (once per course unit)
@@ -20,13 +20,13 @@ GET /transcripts/{id}/chunks         → text chunk by chunk with its time in th
 GET /jobs/{job_id}/...               → one segment: status, chunks, text, audio
 ```
 
-Run it: `docker compose --env-file .env up -d --build` starts Postgres, MinIO, the API (port 8000) and the workers. The API reloads on code changes and the workers restart on code changes. For hosted HTTPS behind Caddy (`https://<RIN_DOMAIN>` for API + `/api/auth/*`, and `https://<S3_DOMAIN>` for MinIO presigned uploads/downloads), run `docker compose -f compose.yaml -f compose.caddy.yaml --env-file .env up -d --build` with `RIN_DOMAIN`, `S3_DOMAIN`, `ACME_EMAIL`, and `TRUSTED_PROXY_SECRET` set in `.env`.
+See [Getting started](../README.md#getting-started) to run the backend locally. For hosted HTTPS behind Caddy (`https://<RIN_DOMAIN>` for API + `/api/auth/*`, and `https://<S3_DOMAIN>` for MinIO presigned uploads/downloads), run `docker compose -f compose.yaml -f compose.caddy.yaml --env-file .env up -d --build` with `RIN_DOMAIN`, `S3_DOMAIN`, `ACME_EMAIL`, and `TRUSTED_PROXY_SECRET` set in `.env`.
 
 ## Conventions
 
 - **Authentication:** all resource endpoints require `Authorization: Bearer <JWT>` from Better Auth (port 3000). Missing, expired or invalid credentials return `401 {"error": "..."}`. Dev headers (`Authorization: Dev <UUID>`) work only with explicit `AUTH_ALLOW_INSECURE_DEV=true`; never enable this on an untrusted network.
-- **Ownership:** transcript reads, chunk reads and segment creation require the caller to own the transcript. Every job endpoint (status, chunks, text, download and upload confirmation) requires ownership of its transcript, except paper jobs, which are shared by signed-in students. Unknown and foreign objects both return 404. Units are shared by signed-in students.
-- **IDs:** transcripts and jobs are UUIDs; a malformed id gets the same 404 as an unknown one. Units are identified by their code (e.g. `CSC 2101`), stored in one spelling: upper case, single spaces. `csc  2101` and `CSC 2101` are the same unit everywhere.
+- **Ownership:** units belong to individual students. Unit-scoped requests resolve the code against the caller's own units. Topic detail checks the parent unit's owner. Transcript access and transcript jobs require ownership of the transcript; paper job lookup and upload confirmation require authentication but do not check paper ownership. On ownership-checked endpoints, unknown and foreign objects are indistinguishable.
+- **IDs:** transcripts and jobs use UUIDs. Units use the student's code, never the internal ID. Codes are normalized to uppercase and single spaces, so `csc  2101` and `CSC 2101` identify the same unit for one student. Different students can use the same code independently.
 - **Errors** are `{"error": "<sentence>"}` with a status code. FastAPI's own validation (a missing or wrongly typed JSON field) returns `422` with FastAPI's standard body.
 - **Job statuses:** `uploading` (registered, file not confirmed yet), `queued`, `processing`, `done`, `failed`.
 - **Retention:** transcripts, their text and their processed audio chunks are kept forever. Original uploads are deleted once processed. Failed jobs are deleted after 7 days, and segments registered but never uploaded after 24 hours, with their files.
@@ -53,7 +53,7 @@ If any step fails, the job becomes `failed` and the original stays in storage un
 
 ## Corrections
 
-Each student has one personal spelling-correction dictionary, applied to their own transcripts and notes only (not shared units, other students, or past papers). A correction is applied at **read time**: adding one instantly fixes every past lecture and note it matches, and stored text is never rewritten. Deleting a correction instantly stops that fix on the next read, including for lectures where it previously applied.
+Each student has one personal spelling-correction dictionary, applied to their own transcripts and notes only (not past papers). A correction is applied at **read time**: adding one instantly fixes every past lecture and note it matches, and stored text is never rewritten. Deleting a correction instantly stops that fix on the next read, including for lectures where it previously applied.
 
 ### Matching rules (deterministic, no ML)
 
@@ -94,8 +94,6 @@ Add or update a correction. **Upsert by `wrong` text** (case/whitespace-normaliz
 
 Add a course unit, personal to the authenticated student. Every transcript must belong to one.
 
-Units are not shared: two students can each have their own unit with the exact same code (e.g. both `"INBOX"`), completely independently. A unit's `id` in every request and response is always the student's own code string, never an internal identifier.
-
 **Body (JSON):** `{"id": "CSC 2101", "name": "Data Structures"}`. `id` is the unit code.
 
 **Checks, in order:** the code (after normalizing to upper case and single spaces) must be 1-20 characters, else `400 {"error": "Unit code must be 1-20 characters"}`; the name (trimmed) 1-200 characters, else `400`. A code this student already has gives `409 {"error": "You already have a unit with that code"}`; the database decides per student, so two simultaneous requests can't both create it, but another student can freely use the same code.
@@ -114,17 +112,11 @@ Deletes a unit the caller owns, and everything under it: its transcripts (throug
 
 ---
 
-## Personal units (how every unit_id works)
-
-Every endpoint below that takes a `unit_id` — `POST /transcripts`, `GET`/`POST /papers`, `GET /topics`, `POST /ask` — resolves that code against the **authenticated caller's own units only**. A code that doesn't exist, or exists but belongs to another student, is **`404`** in both cases: the response never reveals whether someone else has a unit with that code. `GET /topics/{topic_id}` enforces the same rule by its unit's owner, since a topic id alone doesn't carry an explicit unit_id in the request.
-
----
-
 ## Transcripts (lectures)
 
 ### `POST /transcripts/bulk-delete`
 
-Send `{ "transcript_ids": ["<uuid>", "..."] }` with 1–100 IDs. Authentication is required. `204 No Content` means all matching transcripts owned by the student were deleted, including associated notes, hints, jobs and chunk rows. Missing, already-deleted, duplicate and foreign IDs do not change the response. Shared courses and other students’ data are not deleted.
+Send `{ "transcript_ids": ["<uuid>", "..."] }` with 1–100 IDs. Authentication is required. `204 No Content` means all matching transcripts owned by the student were deleted, including associated notes, hints, jobs and chunk rows. Missing, already-deleted, duplicate and foreign IDs do not change the response.
 
 `409` means the batch was not applied because one of the owned transcripts is busy; keep local files and retry later. Invalid IDs and out-of-range batches return `422`. Clients should only delete local files once every batch is accepted.
 
@@ -302,9 +294,7 @@ Download one processed chunk.
 
 ## Past papers and topics
 
-All endpoints below require `Authorization: Bearer <JWT>` (or the explicit Dev header in development).
-Papers and topics are shared across signed-in students for a unit; uploading does not make a paper private.
-Missing or invalid authentication returns `401 {"error":"..."}`. Validation errors for malformed fields or pagination return `422`.
+Paper and topic lists are scoped to the caller's unit. Unknown unit codes return `404` for these lists and for paper registration.
 
 ### `POST /papers`
 
@@ -317,20 +307,20 @@ The policy allows 1 byte through `MAX_PAPER_BYTES` (20 MiB); its expiry is 30 mi
 Keys are server-generated as `papers/<job_id>.pdf`; the supplied filename is only the paper title.
 Then call the existing `POST /jobs/{job_id}/uploaded`, which queues the paper job. Poll `GET /jobs/{job_id}`.
 The worker checks size and PDF signature, extracts questions and topics, embeds questions and refreshes topic statistics.
-Errors: `400` for non-PDF filename or out-of-range year; `404` for an unknown unit. Worker errors set job status to `failed`.
+Errors: `400` for a non-PDF filename or out-of-range year. Worker errors set job status to `failed`.
 Each POST creates a new paper; clients should retain the returned IDs instead of repeating registration.
 PDFs and paper jobs are retained, including failures; failed-paper cleanup is not automatic.
 
 ### `GET /papers?unit_id=CSC%202101`
 
 Returns an array of `{id, year, title, created_at, job_id, status}`, newest year first, then newest upload.
-`limit` defaults to 50 (1–100); `offset` defaults to 0 (nonnegative). Unknown units return `[]`.
+`limit` defaults to 50 (1–100); `offset` defaults to 0 (nonnegative).
 Status is `uploading`, `queued`, `processing`, `done` or `failed` (null only if the paper has no job).
 
 ### `GET /topics?unit_id=CSC%202101`
 
 Returns an array of `{id, name, description, frequency, likely_score, lecturer_hint_count, question_count}`,
-ranked by decreasing score, then name. `limit` defaults to 50 (1–100); `offset` defaults to 0. Unknown units return `[]`.
+ranked by decreasing score, then name. `limit` defaults to 50 (1–100); `offset` defaults to 0.
 `frequency` counts distinct papers containing the topic, not the number of questions.
 The score is bounded to 0–1: 50% share of unit papers, 30% recency-weighted share of papers,
 10% share of question marks and 10% lecturer hints (saturating at five hints).
@@ -347,13 +337,7 @@ Question content and paper titles are untrusted text; clients must render them a
 
 ## Authentication and profile
 
-See [auth-service/README.md](auth-service/README.md) for request examples and setup.
-`POST :3000/api/auth/sign-up/email` registers with `{name,email,password}`; `POST :3000/api/auth/sign-in/email`
-authenticates with `{email,password}` and returns a `set-auth-token` session bearer header.
-`GET :3000/api/auth/token` accepts that session bearer and returns `{token}` containing a 15-minute JWT
-with UUID `sub`, `name`, `email`, issuer and audience equal to `BETTER_AUTH_URL`.
-`GET :3000/api/auth/jwks` publishes verification keys. Better Auth endpoints use its native validation/error bodies.
-Use the JWT, not the session bearer, for Python API requests.
+See the [Better Auth guide](auth-service/README.md) to register, sign in, and exchange the session bearer for the JWT accepted by the Python API.
 
 ### `GET /me`
 
@@ -383,7 +367,7 @@ Keep the recording and its sequence in the local upload queue until the server c
 Response: `{status, title, summary, notes, hints:[{quote, topic, start_time}]}`.
 `status` is `none|queued|processing|done|failed`; title, summary and Markdown notes are nullable until generated.
 Hint `topic` may be null; `start_time` is milliseconds into the lecture (nullable when unknown).
-Notes generation corrects Vosk punctuation/jargon, tags existing unit topics and extracts explicit exam hints.
+With fewer than 25 recognized words, the notes return the recognized speech (or a no-speech message) without calling the generation model. Otherwise, generation edits Vosk punctuation and jargon, tags existing unit topics, and extracts explicit exam hints.
 Lectures above approximately 150,000 text characters are split at segment/chunk boundaries and merged.
 A failed embedding/statistics stage leaves generated fields available, but status remains `failed` until a retry succeeds.
 

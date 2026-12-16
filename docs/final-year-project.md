@@ -12,9 +12,7 @@ Students use transcripts to find explanations and review material from recording
 
 ## Existing work
 
-Rin’s [audio chunker](../python-backend/services/audio/chunking.py) resamples recordings, reduces steady noise, detects speech in 30 ms WebRTC frames, adds 150 ms of padding around retained regions, and packs them into chunks. The project can reuse this pipeline and the benchmark monitoring work.
-
-In the [pilot](transcription-accuracy.md), Whisper base.en had a word error rate of 46.8% on a quiet AMI meeting excerpt and 238.7% on a noisy version of that excerpt. The noisy run repeated a phrase and produced 93 word insertions against a 62-word reference. This single recording motivates the proposed comparison.
+The project can reuse Rin’s [WebRTC audio pipeline](../python-backend/API.md#what-the-worker-does-to-a-segment) and [benchmark monitor](../python-backend/tests/BENCHMARK_MONITOR.md). The [pilot](transcription-accuracy.md#first-run) found that Whisper repeated a phrase on one noisy AMI meeting excerpt. That single recording motivates a broader comparison; it does not establish lecture transcription accuracy.
 
 ## Objectives
 
