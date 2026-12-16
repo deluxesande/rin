@@ -127,7 +127,7 @@ private fun blend(from: OrbPalette, to: OrbPalette, t: Float) = OrbPalette(
  * state while a lecture processes. [motion] sets how deformed, how fast and how warm it is. No ripple rings.
  */
 @Composable
-internal fun ProcessingOrb(motion: OrbMotion, dark: Boolean, modifier: Modifier = Modifier) {
+internal fun ProcessingOrb(motion: OrbMotion, dark: Boolean, modifier: Modifier = Modifier, radiusDp: Float = 24f) {
     // Still when animations are off, and also while the stage is unknown: motion must have data behind it.
     val moving = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f && motion.alive
     val ease = tween<Float>(if (moving) 280 else 0, easing = CubicBezierEasing(.23f, 1f, .32f, 1f))
@@ -165,7 +165,7 @@ internal fun ProcessingOrb(motion: OrbMotion, dark: Boolean, modifier: Modifier 
     Canvas(modifier) {
         val center = Offset(size.width / 2, size.height / 2)
         val breathing = if (moving) breath * (.5f + energy) else 0f
-        val radius = (24f + 2f * breathing).dp.toPx()
+        val radius = ((24f + 2f * breathing) * radiusDp / 24f).dp.toPx()
         drawHalo(haloPaint, center, radius * (2.4f + .4f * breathing), .42f + .1f * breathing)
         scale(1f + .05f * breathing + .06f * energy, 1f - .04f * breathing - .03f * energy, pivot = center) {
             drawOrb(palette, center, radius, phase, energy, 1f, if (moving) 1f else 0f)

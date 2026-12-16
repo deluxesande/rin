@@ -125,10 +125,10 @@ internal fun RinScreen(app: MainActivity) {
         val newLecture = (newNote as? NewNoteSession.Saved)?.let { note -> app.lectures.firstOrNull { it.id == note.lectureId } }
         var listView by rememberSaveable { mutableStateOf(false) }
         var tab by rememberSaveable { mutableIntStateOf(0) }
-        var activityOpen by rememberSaveable { mutableStateOf(false) }
         var activityDay by rememberSaveable { mutableStateOf<Long?>(null) }
         var activityYear by rememberSaveable { mutableStateOf<Int?>(null) }
-        val openActivity = { activityOpen = true; activityDay = null; activityYear = null }
+        val openActivity = { tab = NAV_ACTIVITY; activityDay = null; activityYear = null }
+        val openSettings = { app.settingsOpen = true }
         var menu by remember { mutableStateOf<RinMenu?>(null) }
         val moving = (menu as? RinMenu.MoveLecture)?.lecture
         val destinations = if (moving != null) app.libraryCourses else emptyList()
@@ -143,14 +143,15 @@ internal fun RinScreen(app: MainActivity) {
                 moving != null -> menu = null
                 app.accountOpen -> app.accountOpen = false
                 app.selected != null -> app.selected = null
-                activityOpen -> activityOpen = false
+                app.openTopic != null -> app.closeTopic()
                 app.settingsOpen -> app.settingsOpen = false
-                else -> app.currentCourse = null
+                app.currentCourse != null -> app.currentCourse = null
+                tab != NAV_HOME -> tab = NAV_HOME
             }
         }
-        val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || activityOpen
+        val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || app.settingsOpen || app.openTopic != null
         val goBack = { if (recording != null) app.stopRecording() else back() }
-        BackHandler(subpage || app.settingsOpen || newNote != null || recording != null) {
+        BackHandler(subpage || newNote != null || recording != null || tab != NAV_HOME) {
             goBack()
         }
         Scaffold(
@@ -162,11 +163,12 @@ internal fun RinScreen(app: MainActivity) {
                     moving != null -> "Move to folder"
                     app.accountOpen -> "Account"
                     selected != null -> "Lecture"
-                    activityOpen -> "Activity"
+                    app.settingsOpen -> "Settings"
+                    app.openTopic != null -> "Topic"
                     else -> app.currentCourse?.name.orEmpty()
                 }, if (subpage && recording == null) back else null) {
-                    if (recording == null && moving == null && !app.accountOpen) {
-                        val target = if (selected != null) RinMenu.ForLecture(selected) else if (!activityOpen) app.currentCourse?.let { RinMenu.ForFolder(it) } else null
+                    if (recording == null && moving == null && !app.accountOpen && !app.settingsOpen && app.openTopic == null) {
+                        val target = if (selected != null) RinMenu.ForLecture(selected) else app.currentCourse?.let { RinMenu.ForFolder(it) }
                         if (target != null) RinIconButton("more", "More actions", { menu = target })
                     }
                 }
@@ -178,15 +180,16 @@ internal fun RinScreen(app: MainActivity) {
                             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                             enabled = destination != null && app.uploadingLectureId != moving.id)
                     }
-                } else if (selected == null && !activityOpen) RinNavBar(if (app.settingsOpen && !app.accountOpen) NAV_SETTINGS else tab, recording, app.busy.isNotEmpty(),
+                } else if (selected == null) RinNavBar(tab, recording, app.busy.isNotEmpty(), showMic = tab != NAV_PAPERS || recording != null,
                     app::recordingAmplitude, onStart = app::startRecording, onStop = { app.stopRecording() }) { destination ->
                     app.closeNewNote()
                     app.message = ""
                     app.selected = null
                     app.currentCourse = null
                     app.accountOpen = false
-                    app.settingsOpen = destination == NAV_SETTINGS
-                    if (destination != NAV_SETTINGS) tab = destination
+                    app.settingsOpen = false
+                    app.closeTopic()
+                    tab = destination
                 }
             },
         ) { insets ->
@@ -203,12 +206,17 @@ internal fun RinScreen(app: MainActivity) {
                         when {
                             app.accountOpen -> AccountView(app)
                             selected != null -> key(selected.id) { LectureView(app, selected) { menu = it } }
-                            activityOpen -> ActivityScreen(app, activityDay, activityYear, { activityDay = it }) {
-                                activityYear = it
-                                activityDay = null
+                            app.settingsOpen -> SettingsView(app)
+                            app.openTopic != null -> TopicQuestionsView(app)
+                            else -> when (tab) {
+                                NAV_HOME -> HomeView(app, openActivity, openSettings)
+                                NAV_PAPERS -> PapersView(app, openSettings)
+                                NAV_ACTIVITY -> ActivityScreen(app, activityDay, activityYear, { activityDay = it }) {
+                                    activityYear = it
+                                    activityDay = null
+                                }
+                                else -> key(app.currentCourse?.id) { LibraryView(app, listView, { menu = it }, openSettings) { listView = it } }
                             }
-                            app.settingsOpen -> SettingsView(app, openActivity)
-                            else -> key(app.currentCourse?.id, tab) { LibraryView(app, tab, listView, { menu = it }, openActivity) { listView = it } }
                         }
                     }
                 }
@@ -363,7 +371,7 @@ private fun DeleteWarning(name: String, detail: String, enabled: Boolean, onDele
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryView(
-    app: MainActivity, section: Int, listView: Boolean, onMenu: (RinMenu) -> Unit, onActivity: () -> Unit,
+    app: MainActivity, listView: Boolean, onMenu: (RinMenu) -> Unit, onSettings: () -> Unit,
     onListViewChange: (Boolean) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -374,8 +382,8 @@ private fun LibraryView(
     val contents = app.libraryContent
     val scope = app.currentCourse
     val term = query.trim()
-    val showCourses = scope == null && section != NAV_NOTES
-    val showLectures = scope != null || section != NAV_COURSES
+    val showCourses = scope == null
+    val showLectures = true
     val visibleCourses = if (showCourses) courses.filter {
         it.name.contains(term, ignoreCase = true) || it.id.contains(term, ignoreCase = true)
     } else emptyList()
@@ -390,20 +398,18 @@ private fun LibraryView(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         if (scope == null) Spacer(Modifier.height(20.dp))
         if (scope == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(when (section) { NAV_NOTES -> "Notes"; NAV_COURSES -> "Courses"; else -> "Library" }, Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-            RinProfileMenu(app.account?.name, { app.accountOpen = true }, onActivity)
+            Text("Notes", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+            RinProfileMenu(app.account?.name, { app.accountOpen = true }, onSettings)
         }
         else if (!app.isLocalFolder(scope)) Text(scope.id, style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            RinSearchField(query, { query = it }, when { scope != null -> "Search lectures"; section == NAV_NOTES -> "Search notes"
-                section == NAV_COURSES -> "Search courses"; else -> "Search library" }, Modifier.weight(1f))
+            RinSearchField(query, { query = it }, if (scope != null) "Search lectures" else "Search notes and folders", Modifier.weight(1f))
             RinViewToggle(listView, onListViewChange)
         }
         if (showCourses) Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (section == NAV_HOME) "Courses" else "Folders", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Folders", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             RinIconButton("folderAdd", "New folder", { onMenu(RinMenu.NewFolder) }, size = 40.dp)
         }
         if (visibleCourses.isNotEmpty()) {
@@ -421,8 +427,7 @@ private fun LibraryView(
             }
         }
         if (showLectures && (filtered.isNotEmpty() || term.isBlank())) {
-            if (section == NAV_NOTES) Spacer(Modifier.height(16.dp))
-            else Section(if (scope == null) "Recent lectures" else "Lectures")
+            Section(if (scope == null) "Recent lectures" else "Lectures")
         }
         if (!showLectures && visibleCourses.isEmpty()) {
             if (term.isNotBlank()) RinEmptyState("search", "No matches") else RinEmptyState("folder", "No folders yet", "Create one, or sign in to load your courses.") {
@@ -577,12 +582,12 @@ private fun PaperPreview(title: String, excerpt: String, caption: String, modifi
 
 private const val NAV_HOME = 0
 private const val NAV_NOTES = 1
-private const val NAV_COURSES = 2
-private const val NAV_SETTINGS = 3
+private const val NAV_PAPERS = 2
+private const val NAV_ACTIVITY = 3
 
 private class NavDestination(val id: Int, val glyph: String, val label: String)
 private val leadingDestinations = listOf(NavDestination(NAV_HOME, "home", "Home"), NavDestination(NAV_NOTES, "notes", "Notes"))
-private val trailingDestinations = listOf(NavDestination(NAV_COURSES, "folder", "Courses"), NavDestination(NAV_SETTINGS, "settings", "Settings"))
+private val trailingDestinations = listOf(NavDestination(NAV_PAPERS, "papers", "Papers"), NavDestination(NAV_ACTIVITY, "activity", "Activity"))
 
 private val BAR_ROW = 76.dp
 private val IDLE_LIFT = 14.dp     // the idle mic already sits raised in a cradle cut from the bar
@@ -596,7 +601,7 @@ private val ORB_NOTCH = 62.dp     // the cradle widens just enough to hold the g
  */
 @Composable
 private fun RinNavBar(
-    selected: Int, recording: Long?, recordDisabled: Boolean, readAmplitude: () -> Int,
+    selected: Int, recording: Long?, recordDisabled: Boolean, showMic: Boolean, readAmplitude: () -> Int,
     onStart: () -> Unit, onStop: () -> Unit, onSelect: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -605,6 +610,8 @@ private fun RinNavBar(
     val presence by animateFloatAsState(if (active) 1f else 0f,
         spring(dampingRatio = 1f, stiffness = 260f, visibilityThreshold = .002f), label = "Orb presence")
     val barFill = colors.surfaceContainer
+    // Hidden, the mic slot closes and the four tabs share the bar; visible, five equal slots keep the mic exactly centred.
+    val micSlot by animateFloatAsState(if (showMic) 1f else 0f, tween(240, easing = CubicBezierEasing(.23f, 1f, .32f, 1f)), label = "Mic slot")
     Box(Modifier.fillMaxWidth().drawBehind {
         val corner = CornerRadius(28.dp.toPx())
         val bar = Path().apply {
@@ -613,14 +620,14 @@ private fun RinNavBar(
         }
         val lift = IDLE_LIFT.toPx() + (ORB_LIFT - IDLE_LIFT).toPx() * presence
         val notch = Path().apply {
-            addOval(Rect(Offset(size.width / 2, BAR_ROW.toPx() / 2 - lift), IDLE_NOTCH.toPx() + (ORB_NOTCH - IDLE_NOTCH).toPx() * presence))
+            addOval(Rect(Offset(size.width / 2, BAR_ROW.toPx() / 2 - lift), (IDLE_NOTCH.toPx() + (ORB_NOTCH - IDLE_NOTCH).toPx() * presence) * micSlot))
         }
         drawPath(Path.combine(PathOperation.Difference, bar, notch), barFill)
     }) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(BAR_ROW).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             leadingDestinations.forEach { NavSlot(it, selected == it.id, !active) { onSelect(it.id) } }
-            Box(Modifier.weight(1f).height(BAR_ROW), contentAlignment = Alignment.Center) {
-                Box(Modifier.offset { IntOffset(0, -(IDLE_LIFT.toPx() + (ORB_LIFT - IDLE_LIFT).toPx() * presence).roundToInt()) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(micSlot.coerceAtLeast(.001f)).height(BAR_ROW).graphicsLayer { alpha = micSlot }, contentAlignment = Alignment.Center) {
+                if (micSlot > .01f) Box(Modifier.offset { IntOffset(0, -(IDLE_LIFT.toPx() + (ORB_LIFT - IDLE_LIFT).toPx() * presence).roundToInt()) }, contentAlignment = Alignment.Center) {
                     if (presence > 0f) RecordingSignal(recording, readAmplitude, presence, rinDark(), Modifier.drawsOutsideLayout(380.dp))
                     RecordControl(active, recordDisabled, onStart, onStop)
                 }
@@ -736,20 +743,21 @@ private fun LectureHeading(title: String, date: String, folder: String, placehol
     val colors = MaterialTheme.colorScheme
     Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
         fontWeight = FontWeight.SemiBold, color = if (placeholder) colors.onSurfaceVariant else colors.onSurface)
-    Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(date, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        RinFolderBadge(folder, onFolder)
-    }
+    // The folder is quiet text beside the date: no container, icon or arrow. Where it can be changed the whole line is the 48 dp target.
+    val line = "$date · $folder"
+    if (onFolder == null) Text(line, Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    else Text(line, Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .clickable(role = Role.Button, onClickLabel = "Change folder", onClick = onFolder).wrapContentHeight(Alignment.CenterVertically)
+        .semantics { contentDescription = "$date. Folder: $folder. Change folder" },
+        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
-private fun lectureFolderName(app: MainActivity, lecture: Lecture): String = when (val folder = lecture.folder.ifBlank { lecture.unit }) {
-    "" -> "No folder"
-    INBOX -> "Inbox"
+internal fun lectureFolderName(app: MainActivity, lecture: Lecture): String = when (val folder = lecture.folder.ifBlank { lecture.unit }) {
+    "", INBOX -> "Inbox"
     else -> app.libraryCourses.firstOrNull { it.id == folder }?.name ?: folder
 }
 
-private fun lectureWork(app: MainActivity, lecture: Lecture, result: LectureContent?): LectureWork? = when {
+internal fun lectureWork(app: MainActivity, lecture: Lecture, result: LectureContent?): LectureWork? = when {
     app.uploadingLectureId == lecture.id -> LectureWork.Uploading
     lecture.audioFailed -> LectureWork.TranscriptFailed
     !lecture.submitted && app.failedUploadCourse(lecture) != null -> LectureWork.UploadFailed
@@ -827,13 +835,8 @@ private fun AccountView(app: MainActivity) {
 }
 
 @Composable
-private fun SettingsView(app: MainActivity, onActivity: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Spacer(Modifier.height(0.dp))
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-            RinProfileMenu(app.account?.name, { app.accountOpen = true }, onActivity)
-        }
+private fun SettingsView(app: MainActivity) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         RinSettingsGroup("Recording") {
             RinSettingRow("Microphone", if (app.micKey == null) "Not chosen yet" else app.micName(), { app.openMicPicker() }) {
                 RinButton("Change", { app.openMicPicker() }, kind = RinButtonKind.Text)
@@ -878,7 +881,7 @@ private fun SettingsView(app: MainActivity, onActivity: () -> Unit) {
     }
 }
 
-private fun date(lecture: Lecture): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(lecture.createdAt))
+internal fun date(lecture: Lecture): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(lecture.createdAt))
 internal fun title(lecture: Lecture, content: LectureContent?): String = content?.title?.takeIf(String::isNotBlank)
     ?: if (lecture.unit.isBlank() || lecture.unit == INBOX) "Lecture recording" else "${lecture.unit} lecture"
 private fun status(lecture: Lecture, content: LectureContent?): String = when {

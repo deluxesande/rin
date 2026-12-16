@@ -1,0 +1,97 @@
+package com.rin.notetaker
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** A likely exam topic of one course. The score is a ranking heuristic from the server, not a probability. */
+internal class Topic(
+    val id: String, val name: String, val unitId: String, val frequency: Int,
+    val likelyScore: Double, val lecturerHints: Int, val questions: Int,
+)
+
+internal class PaperRow(val id: String, val year: Int, val title: String, val status: String)
+
+/** One course's topics plus its papers; the processed ones are the denominator of "in 4 of 5 papers". */
+internal class UnitRevision(val unitId: String, val topics: List<Topic>, val papers: List<PaperRow>)
+
+internal class RankedTopic(val topic: Topic, val papersInUnit: Int)
+
+internal class TopicQuestion(val id: String, val year: Int, val number: String, val marks: Int, val kind: String, val content: String)
+internal class TopicDetail(val name: String, val unitId: String, val description: String, val questions: List<TopicQuestion>)
+
+/** Everything Home needs from the server, fetched per course because there is no cross-course endpoint. */
+internal class HomeData(val units: List<UnitRevision>, val loadedAt: Long, val partial: Boolean) {
+    private val papers get() = units.flatMap { it.papers }
+    val papersDone get() = papers.count { it.status == "done" }
+    val papersWorking get() = papers.count { it.status in WORKING_PAPER }
+    val papersTotal get() = papers.size
+    /** Each question links to one topic, so summing per-topic counts does not double count. */
+    val questions get() = units.sumOf { unit -> unit.topics.sumOf { it.questions } }
+    val topics get() = units.flatMap { it.topics }
+
+    private companion object {
+        val WORKING_PAPER = setOf("uploading", "queued", "processing")
+    }
+}
+
+private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
+
+internal fun parseTopics(rows: JSONArray, unitId: String): List<Topic> = List(rows.length()) { i ->
+    val row = rows.getJSONObject(i)
+    Topic(row.getString("id"), row.text("name"), unitId, row.optInt("frequency"), row.optDouble("likely_score", 0.0),
+        row.optInt("lecturer_hint_count"), row.optInt("question_count"))
+}.filter { it.name.isNotBlank() }
+
+internal fun parsePapers(rows: JSONArray): List<PaperRow> = List(rows.length()) { i ->
+    val row = rows.getJSONObject(i)
+    PaperRow(row.getString("id"), row.optInt("year"), row.text("title"), row.text("status"))
+}
+
+internal fun parseTopicDetail(body: JSONObject): TopicDetail {
+    val rows = body.optJSONArray("questions") ?: JSONArray()
+    // Question text comes from uploaded PDFs, so it is only ever shown as plain text.
+    val questions = List(rows.length()) { i ->
+        val row = rows.getJSONObject(i)
+        TopicQuestion(row.getString("id"), row.optInt("year"), row.text("number"), row.optInt("marks"), row.text("question_type"), row.text("content"))
+    }
+    return TopicDetail(body.text("name"), body.text("unit_id"), body.text("description"), questions)
+}
+
+/** The best topics across every course: score first, then how many papers asked it, then name. */
+internal fun rankTopics(units: List<UnitRevision>, limit: Int): List<RankedTopic> = units
+    // Only processed papers can contain a topic, so they are both sides of "in 4 of 5 papers".
+    .flatMap { unit -> unit.topics.map { RankedTopic(it, unit.papers.count { paper -> paper.status == "done" }) } }
+    .sortedWith(compareByDescending<RankedTopic> { it.topic.likelyScore }.thenByDescending { it.topic.frequency }.thenBy { it.topic.name.lowercase() })
+    .take(limit)
+
+/** Plain reason under a topic, from real counts only. */
+internal fun revisionReason(ranked: RankedTopic): String {
+    val topic = ranked.topic
+    val parts = buildList {
+        if (topic.frequency > 0 && ranked.papersInUnit >= topic.frequency) {
+            add("in ${topic.frequency} of ${ranked.papersInUnit} ${if (ranked.papersInUnit == 1) "paper" else "papers"}")
+        }
+        if (topic.lecturerHints > 0) add("${topic.lecturerHints} lecturer ${if (topic.lecturerHints == 1) "hint" else "hints"}")
+    }
+    return parts.joinToString(" · ").ifBlank { "Likely to come up" }
+}
+
+internal fun weekStart(today: LocalDate): LocalDate = today.minusDays((today.dayOfWeek.value - 1).toLong())
+
+/** Recording time since Monday, from measured audio durations only; lectures with no measurement add nothing. */
+internal fun recordingMsThisWeek(lectures: List<Lecture>, durations: Map<String, Long?>, zone: ZoneId, today: LocalDate): Long {
+    val start = weekStart(today)
+    return lectures.filter { val day = it.recordedOn(zone); !day.isBefore(start) && !day.isAfter(today) }
+        .sumOf { durations[it.id] ?: 0L }
+}
+
+internal fun lecturesThisMonth(lectures: List<Lecture>, zone: ZoneId, today: LocalDate): Int =
+    lectures.count { val day = it.recordedOn(zone); day.year == today.year && day.month == today.month && !day.isAfter(today) }
+
+/** The last [weeks] full-week rows ending with the current week, Monday first: row 0 is the oldest week. */
+internal fun stripDays(today: LocalDate, weeks: Int = 4): List<List<LocalDate>> {
+    val first = weekStart(today).minusWeeks((weeks - 1).toLong())
+    return List(weeks) { w -> List(7) { d -> first.plusDays((w * 7 + d).toLong()) } }
+}

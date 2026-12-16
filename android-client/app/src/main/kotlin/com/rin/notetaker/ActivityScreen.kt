@@ -62,8 +62,8 @@ import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private val lightActivity = listOf(Color(0xFFEAE7DF), Color(0xFFD3DFC5), Color(0xFFA3BC90), Color(0xFF719263), Color(0xFF405F3E))
-private val darkActivity = listOf(Color(0xFF353731), Color(0xFF435641), Color(0xFF577650), Color(0xFF77A06A), Color(0xFFA8CC96))
+internal val lightActivity = listOf(Color(0xFFEAE7DF), Color(0xFFD3DFC5), Color(0xFFA3BC90), Color(0xFF719263), Color(0xFF405F3E))
+internal val darkActivity = listOf(Color(0xFF353731), Color(0xFF435641), Color(0xFF577650), Color(0xFF77A06A), Color(0xFFA8CC96))
 
 @Composable
 internal fun ActivityScreen(app: MainActivity, day: Long?, year: Int?, onDay: (Long) -> Unit, onRange: (Int?) -> Unit) {

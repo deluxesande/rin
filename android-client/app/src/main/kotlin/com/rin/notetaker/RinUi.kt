@@ -323,7 +323,7 @@ internal val LocalRinHaptics = androidx.compose.runtime.compositionLocalOf { tru
 internal fun rinDark(): Boolean = LocalRinDark.current
 
 @Composable
-internal fun RinProfileMenu(name: String?, onProfile: () -> Unit, onActivity: () -> Unit) {
+internal fun RinProfileMenu(name: String?, onProfile: () -> Unit, onSettings: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -343,12 +343,9 @@ internal fun RinProfileMenu(name: String?, onProfile: () -> Unit, onActivity: ()
                 onClick = { expanded = false; onProfile() },
             )
             DropdownMenuItem(
-                text = { Text("Activity") },
-                leadingIcon = {
-                    ProfileMenuIcon("activity", if (dark) Color(0xFF435641) else Color(0xFFD3DFC5),
-                        if (dark) Color(0xFFE1F1D5) else Color(0xFF385634))
-                },
-                onClick = { expanded = false; onActivity() },
+                text = { Text("Settings") },
+                leadingIcon = { ProfileMenuIcon("settings", colors.surfaceContainerHigh, colors.onSurface) },
+                onClick = { expanded = false; onSettings() },
             )
         }
     }
@@ -491,30 +488,6 @@ internal fun RinLectureStatus(
         if (retry != null) {
             Spacer(Modifier.height(8.dp))
             RinButton("Try again", retry, kind = RinButtonKind.Text, enabled = enabled)
-        }
-    }
-}
-
-/** Where a note lives. Tapping it opens the folder picker, so filing a note is one tap from the note itself. */
-@Composable
-internal fun RinFolderBadge(name: String, onClick: (() -> Unit)?) {
-    val colors = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) .96f else 1f, spring(dampingRatio = 1f, stiffness = 700f), label = "Badge press")
-    val action = if (onClick == null) Modifier else Modifier
-        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = "Change folder", onClick = onClick)
-        .semantics { contentDescription = "Folder: $name. Change folder" }
-    Row(Modifier.graphicsLayer { scaleX = press; scaleY = press }.heightIn(min = 40.dp).clip(CircleShape).background(colors.surfaceContainer)
-        .then(action).padding(start = 12.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Glyph("folder", tint = colors.onSurface, size = 18.dp)
-        Spacer(Modifier.width(8.dp))
-        Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-        if (onClick != null) {
-            Spacer(Modifier.width(2.dp))
-            Box(Modifier.graphicsLayer { rotationZ = -90f }) { Glyph("back", tint = colors.onSurfaceVariant, size = 16.dp) }
         }
     }
 }
