@@ -14,9 +14,8 @@ from services.jobs.update import claim_job, fail_job, retry_job
 from services.papers.detect import BlankPaper, Detection, Route, detect
 from services.papers.get import get_paper
 from services.papers.marks import Marks, check_marks
-from services.papers.update import finish_paper_job, record_route, replace_questions, store_embeddings
+from services.papers.update import finish_paper_job
 from services.storage import s3
-from services.topics.update import recompute_stats
 
 logger = logging.getLogger(__name__)
 OCR_TIMEOUT_SECONDS = 60
@@ -168,19 +167,15 @@ def process_next() -> bool:
             except ValueError:
                 detection = Detection(Route.PDF, 0, 0, "")  # pypdf cannot read it, so let Gemini try the PDF
             extracted, route, marks = extract(paper, pdf, original, detection)
-        # 2. Replace questions atomically, then embed and refresh the shared ranking.
         questions = [q.model_dump() for q in extracted.questions]
-        ids = replace_questions(job["paper_id"], paper["unit_id"], paper["year"], questions)
         vectors = gemini.embed([q.content for q in extracted.questions], task="RETRIEVAL_DOCUMENT")
-        store_embeddings(ids, vectors)
-        recompute_stats(paper["unit_id"])
-        record_route(job["paper_id"], detection.route.value if detection.pages else None, str(route), marks.value)
-        finish_paper_job(job["id"])
+        finish_paper_job(job, paper, questions, vectors, detection.route.value if detection.pages else None,
+                         str(route), marks.value)
         # The original PDF remains in storage as the record.
     except (InvalidPaper, BlankPaper):
         traceback.print_exc()
-        fail_job(job["id"])
+        fail_job(job["id"], claim=job)
     except Exception:
         traceback.print_exc()
-        retry_job(job["id"])  # transient Gemini or storage failures requeue until MAX_ATTEMPTS
+        retry_job(job["id"], claim=job)  # transient Gemini or storage failures requeue until MAX_ATTEMPTS
     return True

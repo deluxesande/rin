@@ -1,12 +1,14 @@
-from sqlalchemy import select, text
+from contextlib import nullcontext
+
+from sqlalchemy import Connection, select, text
 
 from services.db.engine import connection
 from services.db.models import CourseUnit
 
 
-def recompute_stats(unit_id: str) -> None:
+def recompute_stats(unit_id: str, transaction: Connection | None = None) -> None:
     # 1. Serialize recomputes for this unit; the following statement sees the latest committed work.
-    with connection() as db:
+    with (connection() if transaction is None else nullcontext(transaction)) as db:
         db.execute(select(CourseUnit.id).where(CourseUnit.id == unit_id).with_for_update())
         # 2. Count each paper once per topic; hints saturate at five.
         db.execute(text("""

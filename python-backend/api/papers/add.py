@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 import settings
 from services.auth.student import CurrentStudent, current_student
 from services.papers.add import add_paper
+from services.papers.retry import retry_paper
 from services.storage.s3 import presign_upload
 from services.units.add import check_unit_text
 
@@ -35,3 +36,13 @@ async def add_new_paper(body: PaperIn, student: CurrentStudent = Depends(current
     # 2. Storage enforces the paper-specific limit.
     upload = await run_in_threadpool(presign_upload, paper["object_key"], settings.MAX_PAPER_BYTES)
     return {"paper_id": paper["paper_id"], "job_id": paper["job_id"], "upload": upload}
+
+
+@router.post("/{paper_id}/retry")
+async def recover_paper(paper_id: str, student: CurrentStudent = Depends(current_student)):
+    attempt = await run_in_threadpool(retry_paper, paper_id, student.id)
+    if attempt is None:
+        raise HTTPException(404, "Paper not found")
+    if attempt["status"] == "changed":
+        raise HTTPException(409, "Paper status changed; refresh and try again")
+    return attempt

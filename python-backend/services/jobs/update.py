@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import and_, case, func, select, update
 
 from services.db.engine import connection
 from services.db.models import Job, Transcript
@@ -32,11 +32,15 @@ def claim_job(kind: str = "audio") -> dict | None:
         update(Job)
         .where(Job.id == next_job)
         .values(status="processing", claimed_at=func.now(), attempts=Job.attempts + 1)
-        .returning(Job.id, Job.object_key, Job.transcript_id, Job.seq, Job.paper_id)
+        .returning(Job.id, Job.object_key, Job.transcript_id, Job.seq, Job.paper_id, Job.claimed_at)
     )
     with connection() as db:
-        row = db.execute(claim).first()
-    return {"id": row[0], "object_key": row[1], "transcript_id": row[2], "seq": row[3], "paper_id": row[4]} if row else None
+        row = db.execute(claim).mappings().first()
+    return dict(row) if row else None
+
+
+def active_claim(job: dict):
+    return and_(Job.id == job["id"], Job.status == "processing", Job.claimed_at == job["claimed_at"])
 
 
 def finish_audio_job(job_id: str, transcript_id: str, seq: int, duration_ms: int, rows: list[dict]) -> None:
@@ -60,14 +64,16 @@ def finish_audio_job(job_id: str, transcript_id: str, seq: int, duration_ms: int
         queue_notes(db, transcript_id)
 
 
-def fail_job(job_id: str) -> None:
+def fail_job(job_id: str, *, claim: dict | None = None) -> None:
+    condition = Job.id == job_id if claim is None else active_claim(claim)
     with connection() as db:
-        db.execute(update(Job).where(Job.id == job_id).values(status="failed"))
+        db.execute(update(Job).where(condition).values(status="failed"))
 
 
-def retry_job(job_id: str) -> None:
+def retry_job(job_id: str, *, claim: dict | None = None) -> None:
     # Upstream 5xx/timeouts are worth another run; a job that keeps failing is not.
-    stmt = update(Job).where(Job.id == job_id).values(
+    condition = Job.id == job_id if claim is None else active_claim(claim)
+    stmt = update(Job).where(condition).values(
         status=case((Job.attempts >= MAX_ATTEMPTS, "failed"), else_="queued"))
     with connection() as db:
         db.execute(stmt)
