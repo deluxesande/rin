@@ -55,14 +55,31 @@ Stopping a recording uploads and processes it straight away, with no prompt. A r
 
 ## Testing on a physical phone
 
-The debug build talks to `http://127.0.0.1:8000`, reached over USB so nothing is exposed to the network:
+The debug build talks to `http://127.0.0.1:8000`, reached through an `adb` tunnel so nothing is exposed to the network:
 
 ```sh
 cd python-backend
 docker compose -f compose.yaml -f compose.android-dev.yaml --env-file .env up -d --no-deps api
+adb install -r ../android-client/app/build/outputs/apk/debug/app-debug.apk
 adb reverse tcp:8000 tcp:8000
 adb reverse tcp:9000 tcp:9000
-adb install -r ../android-client/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open **Account**, scroll down, and tap **Use dev account (skip sign-in)**. The `adb reverse` rules last until the phone is unplugged or adb restarts. The same setup works for the emulator.
+Open **Account**, scroll down, and tap **Use dev account (skip sign-in)**. The same setup works for the emulator.
+
+### Over Wi-Fi
+
+Enable **Developer options → Wireless debugging** on the phone once, pairing it if `adb devices` stays empty:
+
+```sh
+adb pair <ip>:<pairing-port>    # port and code come from the phone's pairing dialog
+```
+
+Then, with no cable attached, run this from the repository root:
+
+```sh
+just device                     # finds the phone over mDNS, or switches a USB-attached one to TCP
+just device 192.168.100.190:5555
+```
+
+It reuses a live connection first, otherwise discovers the phone over mDNS, otherwise switches a USB-attached phone to TCP and reads its Wi-Fi address. The tunnel belongs to `adb` on the phone, so the app reaches the laptop over Wi-Fi. It dies on phone reboot, `adb kill-server`, or a change of Wi-Fi network; rerun `just device`. The phone and laptop must share a network.
