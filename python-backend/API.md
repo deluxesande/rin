@@ -322,6 +322,12 @@ Status is `uploading`, `queued`, `processing`, `done` or `failed` (null only if 
 Returns `{id, unit_id, title, year, status, questions}` for one ready paper. `questions` uses the topic detail question fields, ordered by printed number and ID. `limit` defaults to 100 (1–100); `offset` defaults to 0.
 Access follows the caller's course scope (currently course ownership); unknown or out-of-scope papers return `404`, and papers not ready return `409`.
 
+### `GET /papers/{paper_id}/source-pages/{page}`
+
+For a ready paper in the caller's course scope, renders one original source page as a private, non-cacheable PNG. No PDF or object URL is returned. `page` is one-based (1–100); `X-Source-Page-Count` is the number of pages available for preview (capped at 100). Images fit within 1600 pixels per side. Missing, not-ready, unauthorized or past-end pages return `404`; an unreadable source returns `422`; a busy renderer returns `503`. This endpoint does not infer which page belongs to a question.
+
+`GET /papers/{paper_id}/questions/{question_id}/source-page` uses the same authenticated image response, with `X-Source-Page` identifying the matched page. It returns `204` if a substantial verbatim question quote cannot be matched to exactly one page of the source text layer; offer a generic source-page preview instead. A question outside the selected paper also returns `404`. No crop or page number is guessed.
+
 ### `POST /papers/{paper_id}/retry`
 
 Uploader only, within the caller's course scope. Returns `404` for an unknown or unauthorized paper. Does not create a paper or job. Returns `{paper_id, job_id, status}`. If the source PDF is retained, queues the same job; if it needs a file, returns `status: "reselect"` and a fresh `upload` form. Use the same job's upload confirmation after sending that PDF. Already queued, processing, or ready jobs return their current status without starting another run. A concurrent transition that cannot be resolved returns `409`.
