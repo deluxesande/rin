@@ -19,6 +19,7 @@ internal data class Lecture(
     val submitted: Boolean = false,
     val folder: String = "",  // display folder or course; blank means it files under unit
     val saved: LectureContent? = null,  // a finished note, kept on the phone once complete
+    val audioFailed: Boolean = false,  // the server rejected this segment permanently before submission finished
 )
 
 internal class LectureStore(context: Context) {
@@ -55,6 +56,7 @@ internal class LectureStore(context: Context) {
         try {
             val data = JSONObject().put("created", lecture.createdAt).put("unit", lecture.unit)
                 .put("owner", lecture.owner).put("remote", lecture.remoteId).put("submitted", lecture.submitted).put("folder", lecture.folder)
+                .put("audioFailed", lecture.audioFailed)
             lecture.saved?.takeIf { it.isComplete }?.let { note ->
                 data.put("saved", JSONObject().put("title", note.title).put("notes", note.notes).put("transcript", note.transcript))
             }
@@ -75,7 +77,7 @@ internal class LectureStore(context: Context) {
             LectureContent("done", note.optString("title"), note.optString("notes"), note.optString("transcript"), transcriptComplete = true)
         }
         Lecture(id, data.optLong("created", file.lastModified()), data.optString("unit"),
-            data.getString("owner"), data.optString("remote"), data.optBoolean("submitted"), data.optString("folder"), saved)
+            data.getString("owner"), data.optString("remote"), data.optBoolean("submitted"), data.optString("folder"), saved, data.optBoolean("audioFailed"))
     }.sortedByDescending { it.createdAt }
 }
 
