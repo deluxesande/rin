@@ -10,6 +10,7 @@ from services.ai.gemini import check_config as check_gemini
 from workers import audio, paper, text
 from workers.maintenance import maintain
 from workers.config import worker_roles
+from workers.runner import start_worker
 
 MAINTENANCE_SECONDS = 60
 # Shortcut: polling. Fine for a handful of workers; switch to LISTEN/NOTIFY or a real queue at high volume.
@@ -41,12 +42,6 @@ def run_worker(role: str = "mixed") -> None:
                 time.sleep(POLL_SECONDS)
     finally:
         close_db()
-
-
-def start_worker(role: str) -> None:
-    if hasattr(os, "setsid"):
-        os.setsid()  # FFmpeg children share this worker's process group.
-    run_worker(role)
 
 
 def signal_worker(process, signum) -> None:
