@@ -175,7 +175,7 @@ internal fun ActivityScreen(app: MainActivity, day: Long?, year: Int?, onDay: (L
             ActivityHeading("By course")
             Spacer(Modifier.height(8.dp))
             CourseActivity(month, app.libraryCourses, durations, palette[3])
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(NAV_CLEARANCE))
         }
     }
 }

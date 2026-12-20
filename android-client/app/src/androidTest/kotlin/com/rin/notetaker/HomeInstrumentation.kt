@@ -67,6 +67,37 @@ class HomeInstrumentation(private val i: Instrumentation, private val options: B
                 return outcome to result
             }
 
+            if (options.getString("phase2") == "true") {
+                runOnMainSync { app.createFolder("Study group", 2) } // a local-only folder: no course, so no topics or papers
+                for (theme in listOf(1, 2)) {
+                    val tag = if (theme == 1) "light" else "dark"
+                    runOnMainSync { setState(app, "themeMode", theme); app.currentCourse = null; app.selected = null }
+                    // Home: the last card must clear the raised mic and the bar.
+                    awaitText("What to revise next"); swipeUp(); swipeUp(); awaitText("Questions available"); SystemClock.sleep(1500) // let the fling settle
+                    capture("p2-home-bottom-$tag"); swipeDown()
+                    tapDescription("Notes"); awaitText("Recent lectures"); capture("p2-notes-$tag")
+                    for ((folder, label) in listOf("Data Structures" to "csc", "Calculus" to "mat", "Study group" to "local")) {
+                        tapText(folder); awaitText("Topics")
+                        check(nodes("Lectures").isNotEmpty() && nodes("Papers").isNotEmpty()) { "Three segments" }
+                        capture("p2-folder-$label-lectures-$tag")
+                        tapText("Topics"); SystemClock.sleep(900); capture("p2-folder-$label-topics-$tag")
+                        tapText("Papers"); SystemClock.sleep(900); capture("p2-folder-$label-papers-$tag")
+                        back(); awaitText("Recent lectures")
+                    }
+                    // A saved, unsent recording: what it is and the one next step.
+                    runOnMainSync { app.openLecture(seeds[1].first.copy(folder = "")) }
+                    awaitText("recording, saved on this phone"); check(nodes("open More actions").isNotEmpty()); capture("p2-unsent-signed-in-$tag")
+                    back(); awaitText("Recent lectures")
+                    tapDescription("Home")
+                }
+                runOnMainSync { app.signOut(); app.selected = null }
+                for (theme in listOf(1, 2)) {
+                    runOnMainSync { setState(app, "themeMode", theme); app.openLecture(seeds[4].first) }
+                    awaitText("Sign in to send it to Rin"); capture("p2-unsent-signed-out-${if (theme == 1) "light" else "dark"}")
+                }
+                outcome = Activity.RESULT_OK
+                return outcome to result
+            }
             for (theme in listOf(1, 2)) {
                 val tag = if (theme == 1) "light" else "dark"
                 runOnMainSync { setState(app, "themeMode", theme) }

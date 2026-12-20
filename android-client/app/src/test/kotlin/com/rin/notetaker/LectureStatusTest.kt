@@ -29,4 +29,12 @@ class LectureStatusTest {
         assertTrue(copy.detail.contains("make a new recording"))
         assertFalse(copy.detail.contains("share"))
     }
+
+    @Test fun `unsent guidance only points to sending when sending is possible`() {
+        assertNull("signed out means sign in", unsentGuidance(signedIn = false, hasCourse = true, sendFailedBefore = false))
+        assertEquals("Rin has no course to send it to yet.", unsentGuidance(true, hasCourse = false, sendFailedBefore = false))
+        assertEquals("Rin has no course to send it to yet.", unsentGuidance(true, hasCourse = false, sendFailedBefore = true))
+        assertTrue(unsentGuidance(true, true, sendFailedBefore = true)!!.contains("didn’t finish"))
+        assertTrue(unsentGuidance(true, true, false)!!.contains("More actions"))
+    }
 }

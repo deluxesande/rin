@@ -99,3 +99,11 @@ internal class UploadMeter(private val total: Long, private val report: (Float) 
         report(percent / 100f)
     }
 }
+
+/** The one quiet next step under an unsent recording, from what is actually possible. Null means signing in is the step. */
+internal fun unsentGuidance(signedIn: Boolean, hasCourse: Boolean, sendFailedBefore: Boolean): String? = when {
+    !signedIn -> null
+    !hasCourse -> "Rin has no course to send it to yet."
+    sendFailedBefore -> "The last send didn’t finish. Try again from More actions at the top."
+    else -> "To get notes, open More actions at the top and send it to Rin."
+}

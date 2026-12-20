@@ -76,4 +76,12 @@ class PastPapersTest {
         assertEquals(LocalDate.of(2026, 11, 23), rows.first().first())
         assertEquals(LocalDate.of(2026, 12, 20), rows.last().last())
     }
+
+    @Test fun `paper state maps the server status to plain words`() {
+        assertEquals(PaperState.Ready, paperState("done"))
+        assertEquals(PaperState.Reading, paperState("processing"))
+        assertEquals(PaperState.Failed, paperState("failed"))
+        for (waiting in listOf("uploading", "queued", "", "unexpected")) assertEquals(PaperState.Waiting, paperState(waiting))
+        assertEquals("Couldn’t read", PaperState.Failed.label)
+    }
 }
