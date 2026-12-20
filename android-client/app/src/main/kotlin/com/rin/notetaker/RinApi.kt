@@ -19,6 +19,8 @@ internal data class LectureContent(
 internal data class Account(val id: String, val name: String, val courses: List<Course>)
 internal data class Correction(val id: String, val wrong: String, val right: String)
 
+internal class AudioProcessingFailed : IllegalStateException("Audio processing failed on the server. Your recording is still on this device.")
+
 internal class RinApi(apiAddress: String, authAddress: String, private val devStudent: String? = null) {
     private val api = address(apiAddress)
     private val auth = address(authAddress)
@@ -66,15 +68,17 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun createLecture(unit: String): String = post("/transcripts", "Create lecture", JSONObject().put("unit_id", unit)).getString("id")
 
-    fun sendLecture(id: String, audio: File) {
+    fun sendLecture(id: String, audio: File, onUploadProgress: (Float) -> Unit = {}) {
         val base = "/transcripts/${UUID.fromString(id)}"
         val part = post("$base/segments", "Register audio", JSONObject().put("seq", 0).put("filename", "lecture.m4a"))
-        if (part.optString("status") == "failed") error("Audio processing failed on the server. Your recording is still on this device.")
+        if (part.optString("status") == "failed") throw AudioProcessingFailed()
         part.optJSONObject("upload")?.let { form ->
-            upload(form, audio)
+            upload(form, audio, onUploadProgress)
             val job = UUID.fromString(part.getString("job_id"))
             val confirmed = post("/jobs/$job/uploaded", "Confirm audio", JSONObject())
-            check(confirmed.optString("status") in setOf("queued", "processing", "done")) { "The server did not accept this audio." }
+            val status = confirmed.optString("status")
+            if (status == "failed") throw AudioProcessingFailed()
+            check(status in setOf("queued", "processing", "done")) { "The server did not accept this audio." }
         }
         finishLecture(id)
     }
@@ -112,8 +116,9 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun content(id: String): LectureContent {
         val base = "/transcripts/${UUID.fromString(id)}"
-        val transcript = JSONObject(get(base))
+        // Notes finish last. Read them first so a newer success can't hide an older partial transcript.
         val notes = JSONObject(get("$base/notes"))
+        val transcript = JSONObject(get(base))
         val segments = transcript.optJSONArray("segments") ?: JSONArray()
         val segmentStatuses = List(segments.length()) { segments.getJSONObject(it).optString("status") }
         val failed = "failed" in segmentStatuses
@@ -122,6 +127,55 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
             notes.text("notes"), transcript.text("full_text"), canRetryNotes = !failed && notesStatus == "failed",
             transcriptComplete = segmentStatuses.isNotEmpty() && segmentStatuses.all { it == "done" })
     }
+
+    fun topics(unit: String): List<Topic> = parseTopics(JSONArray(get("/topics?unit_id=${enc(unit)}&limit=100")), unit)
+
+    fun papers(unit: String): List<PaperRow> = parsePapers(JSONArray(get("/papers?unit_id=${enc(unit)}&limit=100")))
+
+    fun topicDetail(id: String): TopicDetail = parseTopicDetail(JSONObject(get("/topics/${UUID.fromString(id)}?limit=100")))
+
+    fun paperQuestions(id: String): List<TopicQuestion> {
+        val paperId = UUID.fromString(id).toString()
+        return buildList {
+            for (offset in 0..500 step 100) {
+                val body = JSONObject(get("/papers/$paperId/questions?limit=100&offset=$offset"))
+                require(body.getString("id") == paperId)
+                val page = parseQuestions(body.getJSONArray("questions"), paperId)
+                addAll(page)
+                if (page.size < 100) break
+            }
+        }
+    }
+
+    fun paperSourcePage(paperId: String, page: Int, questionId: String? = null): PaperSourcePage? {
+        require(page in 1..MAX_PAPER_SOURCE_PAGES)
+        val id = UUID.fromString(paperId)
+        val path = if (questionId == null) "/papers/$id/source-pages/$page"
+            else "/papers/$id/questions/${UUID.fromString(questionId)}/source-page"
+        val connection = connect("$api$path")
+        try {
+            connection.setRequestProperty("Accept", "image/png")
+            connection.setRequestProperty("Authorization", authorization())
+            val status = verify(connection, "Load source page")
+            if (status == HttpURLConnection.HTTP_NO_CONTENT && questionId != null) return null
+            check(status == HttpURLConnection.HTTP_OK && connection.contentType == "image/png")
+            val count = connection.getHeaderField("X-Source-Page-Count").toIntOrNull() ?: error("Missing page count")
+            val number = connection.getHeaderField("X-Source-Page").toIntOrNull() ?: error("Missing page number")
+            require(validPaperSourcePage(number, count) && (questionId != null || number == page))
+            val png = connection.inputStream.use(::readPaperSourceImage)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+            require(bounds.outWidth in 1..1600 && bounds.outHeight in 1..1600)
+            val image = checkNotNull(android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size))
+            return PaperSourcePage(number, count, image)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun paperJobStatus(jobId: String): String = JSONObject(get("/jobs/${UUID.fromString(jobId)}")).getString("status")
+
+    private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
     private fun token(): String {
         jwt?.takeIf { System.currentTimeMillis() < jwtUntil }?.let { return it }
@@ -174,7 +228,43 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         }
     }
 
-    private fun upload(form: JSONObject, audio: File) {
+    /** A signed form from the server: where to send the file and the fields that must precede it. */
+    internal class UploadTicket(val form: JSONObject, val paperId: String = "", val jobId: String = "")
+
+    /** Registers a past paper (a new paper each call, so callers keep the ticket instead of registering again). */
+    fun createPaper(unit: String, year: Int, filename: String): UploadTicket {
+        val body = post("/papers", "Add paper", JSONObject().put("unit_id", unit).put("year", year).put("filename", filename))
+        return UploadTicket(body.getJSONObject("upload"), body.getString("paper_id"), UUID.fromString(body.getString("job_id")).toString())
+    }
+
+    internal class PaperRetry(val jobId: String, val ticket: UploadTicket?)
+
+    fun retryPaper(paperId: String): PaperRetry {
+        val id = UUID.fromString(paperId).toString()
+        val body = post("/papers/$id/retry", "Retry paper", JSONObject())
+        require(body.getString("paper_id") == id)
+        val jobId = UUID.fromString(body.getString("job_id")).toString()
+        val status = body.getString("status")
+        val ticket = when (status) {
+            "reselect" -> UploadTicket(body.getJSONObject("upload"), id, jobId)
+            "queued", "processing", "done" -> null
+            else -> error("Unexpected paper retry state")
+        }
+        return PaperRetry(jobId, ticket)
+    }
+
+    fun uploadPaper(ticket: UploadTicket, pdf: File, onProgress: (Float) -> Unit = {}) =
+        upload(ticket.form, pdf, "paper.pdf", "application/pdf", onProgress)
+
+    /** Queues the uploaded file for the worker. */
+    fun confirmUploaded(jobId: String) {
+        post("/jobs/${UUID.fromString(jobId)}/uploaded", "Confirm upload", JSONObject())
+    }
+
+    private fun upload(form: JSONObject, audio: File, onProgress: (Float) -> Unit) =
+        upload(form, audio, "lecture.m4a", "audio/mp4", onProgress)
+
+    private fun upload(form: JSONObject, audio: File, fileName: String, contentType: String, onProgress: (Float) -> Unit) {
         val connection = connect(form.getString("url"))
         val boundary = "rin-${UUID.randomUUID()}"
         val fields = form.getJSONObject("fields")
@@ -183,8 +273,8 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
                 require(key.matches(Regex("[A-Za-z0-9_-]+"))) { "The server gave an invalid upload field." }
                 append("--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n${fields.getString(key)}\r\n")
             }
-            append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"lecture.m4a\"\r\n")
-            append("Content-Type: audio/mp4\r\n\r\n")
+            append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$fileName\"\r\n")
+            append("Content-Type: $contentType\r\n\r\n")
         }.toByteArray(Charsets.UTF_8)
         val footer = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
         try {
@@ -194,7 +284,16 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
             connection.setFixedLengthStreamingMode(header.size + audio.length() + footer.size)
             connection.outputStream.use { stream: OutputStream ->
                 stream.write(header)
-                audio.inputStream().use { it.copyTo(stream) }
+                val meter = UploadMeter(audio.length(), onProgress)
+                audio.inputStream().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        stream.write(buffer, 0, read)
+                        meter.add(read)
+                    }
+                }
                 stream.write(footer)
             }
             verify(connection, "Upload audio")

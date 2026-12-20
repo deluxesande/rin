@@ -13,6 +13,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "com.rin.notetaker.StatusInstrumentation"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
@@ -34,4 +35,5 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // the Android SDK ships only stubs of org.json for local tests
 }

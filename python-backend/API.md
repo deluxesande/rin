@@ -313,7 +313,7 @@ PDFs and paper jobs are retained, including failures; failed-paper cleanup is no
 
 ### `GET /papers?unit_id=CSC%202101`
 
-Returns an array of `{id, year, title, created_at, job_id, status, can_retry}`, newest year first, then newest upload. `can_retry` is true only for the uploader and a failed or unfinished job.
+Returns an array of `{id, year, title, created_at, job_id, status, preview, can_retry}`, newest year first, then newest upload. `preview` is up to 280 characters of plain text from the first numbered extracted question on that paper, or `null` when no extracted question text is available. `can_retry` is true only for the uploader and a failed or unfinished job.
 `limit` defaults to 50 (1–100); `offset` defaults to 0 (nonnegative).
 Status is `uploading`, `queued`, `processing`, `done` or `failed` (null only if the paper has no job).
 

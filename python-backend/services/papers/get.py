@@ -11,9 +11,15 @@ def get_papers(unit_code: str, student_id: str, limit: int = 50, offset: int = 0
     unit_id = resolve_unit(unit_code, student_id)
     if unit_id is None:
         return None
+    # Return only a short excerpt from this paper's own extracted questions, never a PDF or another paper's text.
+    leading_number = func.substring(Question.number, "^[0-9]+")
+    preview = (select(func.substr(Question.content, 1, 280))
+               .where(Question.paper_id == Paper.id, Question.unit_id == unit_id, func.trim(Question.content) != "")
+               .order_by(func.length(leading_number).nulls_last(), leading_number, Question.number, Question.id)
+               .limit(1).correlate(Paper).scalar_subquery())
     with connection() as db:
         rows = db.execute(select(
-            Paper.id, Paper.year, Paper.title, Paper.created_at, Job.id.label("job_id"), Job.status,
+            Paper.id, Paper.year, Paper.title, Paper.created_at, Job.id.label("job_id"), Job.status, preview.label("preview"),
             func.coalesce((Paper.student_id == student_id) & Job.status.in_(["failed", "uploading"]), False).label("can_retry"),
         ).outerjoin(Job, Job.paper_id == Paper.id).where(Paper.unit_id == unit_id)
           .order_by(Paper.year.desc(), Paper.created_at.desc(), Paper.id).limit(limit).offset(offset)).mappings().all()

@@ -18,11 +18,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 private const val LOCAL_FOLDER = "local:"
@@ -35,6 +41,13 @@ private val quietSuccesses = setOf("Saved on this device.", "Upload accepted. Ri
 private const val DEV_STUDENT = "00000000-0000-4000-8000-00000000a0d1"
 
 internal class MicChoice(val key: String, val label: String, val detail: String, val info: android.media.AudioDeviceInfo?)
+
+internal sealed interface NewNoteSession {
+    data object Recording : NewNoteSession
+    data class Saved(val lectureId: String) : NewNoteSession
+    data object NotSaved : NewNoteSession
+    data object Discarded : NewNoteSession
+}
 
 class MainActivity : ComponentActivity() {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -49,7 +62,7 @@ class MainActivity : ComponentActivity() {
         private set
     internal var currentCourse by mutableStateOf<Course?>(null)
     internal var selected by mutableStateOf<String?>(null)
-    internal var settingsOpen by mutableStateOf(false)   // the Settings tab
+    internal var settingsOpen by mutableStateOf(false)   // the Settings page, opened from the profile menu
     internal var accountOpen by mutableStateOf(false)    // sign-in and server, opened from the profile button
 
     // Preferences. Each is saved the moment it changes.
@@ -64,8 +77,21 @@ class MainActivity : ComponentActivity() {
     internal fun setAutoProcess(on: Boolean) { autoProcess = on; prefs.edit().putBoolean("auto_process", on).apply() }
     internal var recordingSince by mutableStateOf<Long?>(null)
         private set
+    internal var newNote by mutableStateOf<NewNoteSession?>(null)
+        private set
+
+    internal fun closeNewNote() {
+        if (recordingSince == null) newNote = null
+    }
     internal var uploadingLectureId by mutableStateOf<String?>(null)
         private set
+    /** Fraction of the audio file actually sent so far; null whenever no upload bytes are moving. */
+    internal var uploadProgress by mutableStateOf<Float?>(null)
+        private set
+    private val failedUploads = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Lectures whose upload this app finished and the server accepted, so their first processing stage is known, not guessed. */
+    private val acceptedUploads = mutableStateListOf<String>()
+    internal fun processingKnown(lectureId: String) = lectureId in acceptedUploads
     internal var busy by mutableStateOf("")
         private set
     // One-time microphone choice. null means the tester has not picked yet, so the first recording asks.
@@ -146,8 +172,358 @@ class MainActivity : ComponentActivity() {
     internal fun isLocalFolder(course: Course) = course.id.startsWith(LOCAL_FOLDER)
     internal var content by mutableStateOf<Map<String, LectureContent>>(emptyMap())
         private set
+
+    /** Revision data for Home: per-course topics and papers. Null until signed in and loaded. */
+    internal var home by mutableStateOf<HomeData?>(null)
+        private set
+    internal var homeLoading by mutableStateOf(false)
+        private set
+    internal var homeFailed by mutableStateOf(false)
+        private set
+    private var homeOwner = ""
+
+    /** One call pair per course (there is no cross-course endpoint), a few at a time, cached for two minutes. */
+    internal fun loadHome(force: Boolean = false) {
+        val client = api ?: run { home = null; homeFailed = false; return }
+        val owner = owner()
+        val units = account?.courses.orEmpty().filter { it.id != INBOX }
+        // A partial result is never treated as fresh, so the next visit retries the courses that failed.
+        val fresh = home?.let { !it.partial && homeOwner == owner && android.os.SystemClock.elapsedRealtime() - it.loadedAt < 120_000 } == true
+        if (homeLoading || (!force && fresh)) return
+        homeLoading = true
+        jobs.launch {
+            try {
+                val gate = Semaphore(4)
+                val loaded = withContext(Dispatchers.IO) {
+                    units.map { unit -> async { gate.withPermit { runCatching { UnitRevision(unit.id, client.topics(unit.id), client.papers(unit.id)) }.getOrNull() } } }.awaitAll()
+                }
+                if (api !== client) return@launch
+                val ok = loaded.filterNotNull()
+                homeFailed = units.isNotEmpty() && ok.isEmpty()
+                if (!homeFailed) {
+                    home = HomeData(ok, android.os.SystemClock.elapsedRealtime(), partial = ok.size < units.size)
+                    homeOwner = owner
+                }
+            } finally {
+                homeLoading = false
+            }
+        }
+    }
+
+    internal var openTopic by mutableStateOf<RankedTopic?>(null)
+        private set
+    internal var topicDetail by mutableStateOf<TopicDetail?>(null)
+        private set
+    internal var topicFailed by mutableStateOf(false)
+        private set
+
+    internal fun showTopic(ranked: RankedTopic) {
+        val client = api ?: return
+        openTopic = ranked
+        topicDetail = null
+        topicFailed = false
+        jobs.launch {
+            val detail = runCatching { withContext(Dispatchers.IO) { client.topicDetail(ranked.topic.id) } }.getOrNull()
+            if (openTopic?.topic?.id != ranked.topic.id) return@launch
+            if (detail == null) topicFailed = true else topicDetail = detail
+        }
+    }
+
+    internal fun closeTopic() { openTopic = null; topicDetail = null; topicFailed = false }
+
+    internal var openPaper by mutableStateOf<PaperRow?>(null)
+        private set
+    internal var paperQuestions by mutableStateOf<List<TopicQuestion>?>(null)
+        private set
+    internal var paperQuestionsFailed by mutableStateOf(false)
+        private set
+    private var paperQuestionsRequest: Job? = null
+
+    internal fun showPaper(paper: PaperRow) {
+        val client = api ?: return
+        if (paperState(paper.status) != PaperState.Ready) return
+        closePaper()
+        openPaper = paper
+        paperQuestionsRequest = jobs.launch {
+            try {
+                paperQuestions = withContext(Dispatchers.IO) { client.paperQuestions(paper.id) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                paperQuestionsFailed = true
+            }
+        }
+    }
+
+    internal suspend fun loadPaperSource(paperId: String, page: Int, questionId: String? = null): PaperSourcePage? {
+        val client = checkNotNull(api)
+        return withContext(Dispatchers.IO) { client.paperSourcePage(paperId, page, questionId) }
+    }
+
+    internal fun closePaper() {
+        paperQuestionsRequest?.cancel()
+        openPaper = null
+        paperQuestions = null
+        paperQuestionsFailed = false
+    }
+
+    // ---- Adding a past paper ----
+
+    internal sealed interface PaperAdd {
+        data object Form : PaperAdd
+        data class Sending(val unit: String, val name: String, val fraction: Float?) : PaperAdd
+        data class Sent(val unit: String, val name: String, val paper: PaperRow, val jobId: String, val follow: Boolean) : PaperAdd
+        data class Failed(val unit: String, val name: String, val problem: PaperProblem) : PaperAdd
+    }
+
+    /** A chosen PDF copied into the app's cache, with the ticket once the server has registered it. */
+    private class PendingPaper(val unit: String, val year: Int, val name: String, val file: File, var ticket: RinApi.UploadTicket? = null)
+
+    internal var paperAddOpen by mutableStateOf(false)
+        private set
+    internal var paperAdd by mutableStateOf<PaperAdd>(PaperAdd.Form)
+        private set
+    private var pendingPaper: PendingPaper? = null
+    private var followPaperUpload = false
+    private var pendingUnit = ""
+    private var pendingYear = 0
+
+    private val pickPaper = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) startPaperUpload(pendingUnit, pendingYear, uri)
+    }
+
+    internal fun openAddPaper() {
+        if (paperAdd is PaperAdd.Sending) { paperAddOpen = true; return }
+        paperAdd = PaperAdd.Form
+        paperAddOpen = true
+    }
+
+    /** Closing never cancels an upload in progress; the result still arrives as a message. */
+    internal fun closeAddPaper() {
+        paperAddOpen = false
+        followPaperUpload = false
+        if (paperAdd !is PaperAdd.Sending) { paperAdd = PaperAdd.Form; discardPending() }
+    }
+
+    internal fun backToPaperForm() { discardPending(); paperAdd = PaperAdd.Form }
+
+    private fun discardPending() { pendingPaper?.file?.delete(); pendingPaper = null }
+
+    /** Opens the system document picker for a PDF; the course and year are kept until the file comes back. */
+    internal fun choosePaper(unit: String, year: Int) {
+        pendingUnit = unit
+        pendingYear = year
+        pickPaper.launch(arrayOf("application/pdf"))
+    }
+
+    /** Copies the PDF into the cache (checking name, size and signature), then registers, uploads and queues it. */
+    internal fun startPaperUpload(unit: String, year: Int, uri: android.net.Uri) {
+        val client = api ?: return
+        if (paperAdd is PaperAdd.Sending) return
+        // The picker's result can arrive after the process was recreated, when the remembered course is gone.
+        if (unit.isBlank()) { backToPaperForm(); message = "Choose the course again, then pick the file."; return }
+        val name = displayName(uri)
+        followPaperUpload = paperAddOpen
+        paperAdd = PaperAdd.Sending(unit, name, null)
+        jobs.launch {
+            discardPending()
+            val pending = try {
+                withContext(Dispatchers.IO) { copyPdf(uri, unit, year, name) }
+            } catch (error: PaperException) {
+                paperAdd = PaperAdd.Failed(unit, name, error.problem)
+                return@launch
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                paperAdd = PaperAdd.Failed(unit, name, PaperProblem.Upload)
+                return@launch
+            }
+            pendingPaper = pending
+            sendPaper(client, pending)
+        }
+    }
+
+    internal fun retryPaper() {
+        val client = api ?: return
+        val pending = pendingPaper ?: return backToPaperForm()
+        if (paperAdd is PaperAdd.Sending) return
+        val ticket = pending.ticket
+        if (!pending.file.isFile && ticket != null) {
+            closeAddPaper()
+            recoverPaper(PaperRow(ticket.paperId, pending.year, pending.name, "uploading", canRetry = true))
+            return
+        }
+        jobs.launch { sendPaper(client, pending) }
+    }
+
+    internal var recoveringPaperId by mutableStateOf<String?>(null)
+        private set
+    internal var paperToReselect by mutableStateOf<PaperRow?>(null)
+        private set
+    private var requestedPaper: PaperRow? = null
+    private val pickReplacementPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val paper = requestedPaper
+        requestedPaper = null
+        if (uri != null && paper != null) recoverPaper(paper, uri)
+    }
+
+    internal fun chooseReplacementPdf() {
+        requestedPaper = paperToReselect ?: return
+        dismissPaperReselect()
+        pickReplacementPdf.launch(arrayOf("application/pdf"))
+    }
+
+    internal fun dismissPaperReselect() { paperToReselect = null }
+
+    internal fun recoverPaper(paper: PaperRow, uri: android.net.Uri? = null) {
+        val client = api ?: return
+        if (!offersPaperRetry(paper) || recoveringPaperId != null) return
+        recoveringPaperId = paper.id
+        jobs.launch {
+            try {
+                val needsFile = withContext(Dispatchers.IO) {
+                    val retry = client.retryPaper(paper.id)
+                    val ticket = retry.ticket ?: return@withContext false
+                    if (uri == null) return@withContext true
+                    val replacement = copyPdf(uri, "", paper.year, displayName(uri)).file
+                    try {
+                        client.uploadPaper(ticket, replacement)
+                        client.confirmUploaded(retry.jobId)
+                    } finally {
+                        replacement.delete()
+                    }
+                    false
+                }
+                if (api !== client) return@launch
+                if (needsFile) paperToReselect = paper else {
+                    showToast(ToastKind.Success)
+                    loadHome(force = true)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: PaperException) {
+                if (api === client) message = paperFailureCopy(error.problem).heading
+            } catch (_: Exception) {
+                if (api === client) message = "Couldn’t retry this paper. Check your connection and try again."
+            } finally {
+                recoveringPaperId = null
+            }
+        }
+    }
+
+    private suspend fun sendPaper(client: RinApi, pending: PendingPaper) {
+        paperAdd = PaperAdd.Sending(pending.unit, pending.name, null)
+        var stage = PaperProblem.Register
+        try {
+            withContext(Dispatchers.IO) {
+                val registered = pending.ticket
+                val ticket = if (registered == null) {
+                    client.createPaper(pending.unit, pending.year, pending.name).also { pending.ticket = it }
+                } else {
+                    stage = PaperProblem.Upload
+                    val retry = client.retryPaper(registered.paperId)
+                    check(retry.jobId == registered.jobId)
+                    retry.ticket ?: return@withContext
+                }
+                stage = PaperProblem.Upload
+                client.uploadPaper(ticket, pending.file) { sent ->
+                    jobs.launch { (paperAdd as? PaperAdd.Sending)?.let { paperAdd = it.copy(fraction = displayedUploadFraction(sent)) } }
+                }
+                client.confirmUploaded(ticket.jobId)
+            }
+            discardPending()
+            val ticket = checkNotNull(pending.ticket)
+            paperAdd = PaperAdd.Sent(pending.unit, pending.name, PaperRow(ticket.paperId, pending.year, pending.name, "done"),
+                ticket.jobId, followPaperUpload)
+            showToast(ToastKind.Success)
+            loadHome(force = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            paperAdd = PaperAdd.Failed(pending.unit, pending.name, stage)
+        }
+    }
+
+    internal suspend fun followPaper(sent: PaperAdd.Sent): String? {
+        val client = api ?: return null
+        if (!sent.follow) return null
+        val until = android.os.SystemClock.elapsedRealtime() + PAPER_POLL_LIMIT_MS
+        while (paperAddOpen && paperAdd === sent && android.os.SystemClock.elapsedRealtime() < until) {
+            val status = try {
+                withContext(Dispatchers.IO) { client.paperJobStatus(sent.jobId) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+            if (status == "done" && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                paperAddOpen && paperAdd === sent && api === client) {
+                closeAddPaper()
+                showPaper(sent.paper)
+                return status
+            }
+            if (status == "failed") { loadHome(force = true); return status }
+            delay(PAPER_POLL_MS)
+        }
+        return null
+    }
+
+    private fun displayName(uri: android.net.Uri): String = runCatching {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+
+    private fun copyPdf(uri: android.net.Uri, unit: String, year: Int, name: String): PendingPaper {
+        if (!isPdfName(name)) throw PaperException(PaperProblem.NotPdf)
+        val target = File(cacheDir, "paper-${System.nanoTime()}.pdf")
+        try {
+            val stream = contentResolver.openInputStream(uri) ?: throw PaperException(PaperProblem.Upload)
+            stream.use { input ->
+                val head = ByteArray(5)
+                var read = 0
+                while (read < head.size) { val n = input.read(head, read, head.size - read); if (n < 0) break; read += n }
+                if (!hasPdfSignature(head.copyOf(read))) throw PaperException(PaperProblem.NotPdf)
+                target.outputStream().use { out ->
+                    out.write(head, 0, read)
+                    var total = read.toLong()
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_PAPER_BYTES) throw PaperException(PaperProblem.TooLarge)
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+            return PendingPaper(unit, year, name, target)
+        } catch (error: Exception) {
+            target.delete()
+            throw error
+        }
+    }
+
+    /** Creates a course (a folder with a unit behind it) and refreshes the account so it appears as a folder. */
+    internal fun addCourse(code: String, name: String, onCreated: (String) -> Unit) = task("Creating course") {
+        val client = api ?: error("Sign in to add a course.")
+        val id = code.trim()
+        withContext(Dispatchers.IO) { client.ensureUnit(id, name.trim()) }
+        val updated = withContext(Dispatchers.IO) { client.account() }
+        account = updated
+        loadHome(force = true)
+        onCreated(updated.courses.firstOrNull { it.id.equals(id, ignoreCase = true) }?.id ?: id)
+    }
     private var previews by mutableStateOf<Map<String, LectureContent>>(emptyMap())
     internal val libraryContent get() = previews + content
+    internal var papersListView by mutableStateOf(false)
+        private set
+
+    internal fun setPapersLayout(list: Boolean) {
+        papersListView = list
+        prefs.edit().putBoolean("papers_list", list).apply()
+    }
+
     private val prefs by lazy { getSharedPreferences("server", MODE_PRIVATE) }
     internal val savedApi get() = prefs.getString("api", if (BuildConfig.DEBUG) "http://127.0.0.1:8000" else "").orEmpty()
     internal val savedAuth get() = prefs.getString("auth", if (BuildConfig.DEBUG) "http://127.0.0.1:3000" else "").orEmpty()
@@ -161,6 +537,7 @@ class MainActivity : ComponentActivity() {
         recorder = VoiceRecorder(this, store)
         micKey = prefs.getString("mic_key", null)
         showMicReadout = prefs.getBoolean("mic_readout", false)
+        papersListView = prefs.getBoolean("papers_list", false)
         themeMode = prefs.getInt("theme", 0)
         haptics = prefs.getBoolean("haptics", true)
         autoProcess = prefs.getBoolean("auto_process", true)
@@ -188,6 +565,7 @@ class MainActivity : ComponentActivity() {
                 if (error) message = "The microphone was interrupted. Check whether the recording was saved."
             }
             recordingSince = SystemClock.elapsedRealtime()
+            newNote = NewNoteSession.Recording
             // One reader of the recorder's peak meter: it resets on every read, so the orb and the debug readout share this.
             meterJob?.cancel()
             meterJob = jobs.launch { while (true) { lastPeak = recorder.peakAmplitude(); delay(33) } }
@@ -216,6 +594,7 @@ class MainActivity : ComponentActivity() {
         shortRecording = null
         runCatching { store.deletePermanently(lecture.id) }
         lectures = store.list()
+        newNote = if (lectures.any { it.id == lecture.id }) NewNoteSession.Saved(lecture.id) else NewNoteSession.Discarded
         message = "Recording discarded."
     }
 
@@ -232,6 +611,7 @@ class MainActivity : ComponentActivity() {
         lectures = store.list()
         var lecture = saved.getOrNull()
         if (lecture == null) {
+            newNote = NewNoteSession.NotSaved
             message = "The recording could not be finalized. Try recording again."
             return
         }
@@ -241,6 +621,7 @@ class MainActivity : ComponentActivity() {
             lecture = lecture.copy(folder = recordingFolder).also(store::save)
             lectures = store.list()
         }
+        newNote = NewNoteSession.Saved(lecture.id)
         // An accidental tap is not a lecture: the student decides before it is kept or sent.
         if (send && heldMs < SHORT_RECORDING_MS) { shortRecording = lecture; return }
         // Processing never waits on a choice: send straight away, to the folder's course or to the Inbox.
@@ -255,6 +636,7 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("api", apiAddress.trim()).putString("auth", authAddress.trim()).apply()
         accountOpen = false
         loadPreviews(client)
+        loadHome(force = true)
         if (prefs.getBoolean(DICTIONARY_STALE, false)) refreshSavedNotes()
     }
 
@@ -265,6 +647,7 @@ class MainActivity : ComponentActivity() {
         val updated = runCatching { withContext(Dispatchers.IO) { client.account() } }.getOrElse { showToast(ToastKind.Error, "Could not refresh"); return@task }
         account = updated
         loadPreviews(client)
+        loadHome(force = true)
     }
 
     fun devSignIn(apiAddress: String) = task("Connecting") {
@@ -276,6 +659,7 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("api", apiAddress.trim()).apply()
         accountOpen = false
         loadPreviews(client)
+        loadHome(force = true)
     }
 
     private suspend fun loadPreviews(client: RinApi) {
@@ -413,12 +797,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Polls until the lecture is processed, so notes appear on their own. A check mark marks it done. */
-    private val watching = mutableSetOf<String>()
+    private val watching = mutableMapOf<String, Job>()
 
     private fun watch(lecture: Lecture) {
         val client = api ?: return
-        if (!watching.add(lecture.id)) return
-        jobs.launch {
+        if (lecture.id in watching) return
+        watching[lecture.id] = jobs.launch {
             try {
                 repeat(60) {
                     delay(4000)
@@ -427,13 +811,13 @@ class MainActivity : ComponentActivity() {
                     if (api !== client || lectures.none { it.id == lecture.id }) return@launch
                     content = content + (lecture.id to result)
                     remember(lecture.id, result)
-                    if (result.status == "done" || result.status == "failed") {
+                    if (result.isComplete || result.status == "failed") {
                         showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
                         return@launch
                     }
                 }
             } finally {
-                watching.remove(lecture.id)
+                watching.remove(lecture.id, coroutineContext.job)
             }
         }
     }
@@ -442,6 +826,13 @@ class MainActivity : ComponentActivity() {
         if (busy.isNotBlank()) return
         api = null
         account = null
+        home = null
+        homeFailed = false
+        closeTopic()
+        closePaper()
+        closeAddPaper()
+        dismissPaperReselect()
+        requestedPaper = null
         currentCourse = null
         selected = null
         content = savedContent()
@@ -457,28 +848,58 @@ class MainActivity : ComponentActivity() {
         val saved = lectures.firstOrNull { it.id == lecture.id }?.saved
         if (lecture.submitted && owner() == lecture.owner && saved?.isComplete != true) {
             refresh(lecture)
-            if (content[lecture.id]?.status != "done") watch(lecture)
+            if (content[lecture.id]?.isComplete != true) watch(lecture)
         }
     }
 
+    internal fun uploadCourses(lecture: Lecture): List<Course> {
+        if (lecture.submitted || lecture.audioFailed || !visible(lecture) || shortRecording?.id == lecture.id) return emptyList()
+        val courses = account?.courses ?: return emptyList()
+        return when (lecture.unit) {
+            "" -> courses
+            INBOX -> listOf(Course(INBOX, "Inbox"))
+            else -> listOf(courses.firstOrNull { it.id == lecture.unit } ?: Course(lecture.unit, lecture.unit))
+        }
+    }
+
+    internal fun failedUploadCourse(lecture: Lecture): String? = failedUploads[lecture.id]
+
     internal fun sendRecording(lecture: Lecture, course: String) = task("Uploading") {
+        val current = lectures.firstOrNull { it.id == lecture.id && !it.submitted && !it.audioFailed } ?: return@task
+        if (shortRecording?.id == lecture.id) return@task
         uploadingLectureId = lecture.id
         val client = api ?: error("Sign in to send the recording.")
         val owner = owner()
-        require(lecture.owner.isBlank() || lecture.owner == owner) { "Sign in to the original account and server to send this recording." }
-        require(lecture.unit.isBlank() || lecture.unit == course) { "This recording already belongs to a different course." }
-        var updated = lecture.copy(owner = owner, unit = course)
-        withContext(Dispatchers.IO) {
-            store.save(updated)
-            if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
-            if (updated.remoteId.isBlank()) {
-                updated = updated.copy(remoteId = client.createLecture(course))
+        require(current.owner.isBlank() || current.owner == owner) { "Sign in to the original account and server to send this recording." }
+        require(current.unit.isBlank() || current.unit == course) { "This recording already belongs to a different course." }
+        var updated = current.copy(owner = owner, unit = course)
+        try {
+            withContext(Dispatchers.IO) {
+                store.save(updated)
+                if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
+                if (updated.remoteId.isBlank()) {
+                    updated = updated.copy(remoteId = client.createLecture(course))
+                    store.save(updated)
+                }
+                client.sendLecture(updated.remoteId, store.audio(updated.id)) { sent ->
+                    // Called on the IO thread; state is written on main, and never after this upload has ended.
+                    jobs.launch { if (uploadingLectureId == lecture.id) uploadProgress = displayedUploadFraction(sent) }
+                }
+                updated = updated.copy(submitted = true)
                 store.save(updated)
             }
-            client.sendLecture(updated.remoteId, store.audio(updated.id))
-            updated = updated.copy(submitted = true)
-            store.save(updated)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: AudioProcessingFailed) {
+            failedUploads.remove(lecture.id)
+            withContext(Dispatchers.IO) { store.save(updated.copy(audioFailed = true)) }
+            throw error
+        } catch (error: Exception) {
+            failedUploads[lecture.id] = course
+            throw error
         }
+        failedUploads.remove(lecture.id)
+        if (lecture.id !in acceptedUploads) acceptedUploads += lecture.id
         if (course == INBOX) account = account?.let { user -> if (user.courses.any { it.id == INBOX }) user else user.copy(courses = user.courses + Course(INBOX, "Inbox")) }
         message = "Upload accepted. Rin is processing the lecture."
         watch(updated)
@@ -496,8 +917,15 @@ class MainActivity : ComponentActivity() {
         val client = api ?: return@task
         val result = content[lecture.id] ?: return@task
         if (lecture.owner != owner() || !result.canRetryNotes) return@task
-        withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        // A poll started before /finish can still return the previous failure.
+        watching.remove(lecture.id)?.cancel()
         content = content + (lecture.id to result.copy(status = "queued", canRetryNotes = false))
+        try {
+            withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        } catch (error: Exception) {
+            content = content + (lecture.id to result)
+            throw error
+        }
         watch(lecture)
     }
 
@@ -559,8 +987,10 @@ class MainActivity : ComponentActivity() {
         if (pending.isEmpty()) return
         jobs.launch {
             for (lecture in pending) {
+                val previous = content[lecture.id]
                 val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: continue
                 if (api !== client) return@launch
+                if (content[lecture.id] !== previous) continue
                 content = content + (lecture.id to result)
                 remember(lecture.id, result)
             }
@@ -612,6 +1042,7 @@ class MainActivity : ComponentActivity() {
             } finally {
                 lectures = store.list()
                 uploadingLectureId = null
+                uploadProgress = null
                 busy = ""
             }
         }
