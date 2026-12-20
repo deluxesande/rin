@@ -45,7 +45,7 @@ For recordings with a server transcript, Android requests deletion in batches of
 
 ## Activity
 
-Tap the avatar and choose **Activity**. Use the graph’s range control to switch between the last 12 weeks and a calendar year. All 12 months fit without sideways scrolling, and you can tap a day to find its lectures. The monthly totals and course breakdown stay focused on the current month. Activity covers recordings saved on this phone. Word counts come from completed transcripts, not generated notes; sign in to include your account's recordings and retrieve transcript totals.
+Open the **Activity** tab, or tap the four-week strip on Home. Use the graph’s range control to switch between the last 12 weeks and a calendar year. All 12 months fit without sideways scrolling, and you can tap a day to find its lectures. The monthly totals and course breakdown stay focused on the current month. Activity covers recordings saved on this phone. Word counts come from completed transcripts, not generated notes; sign in to include your account's recordings and retrieve transcript totals.
 
 ## Current limits
 

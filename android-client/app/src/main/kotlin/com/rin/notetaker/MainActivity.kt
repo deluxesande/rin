@@ -18,7 +18,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
@@ -57,7 +61,7 @@ class MainActivity : ComponentActivity() {
         private set
     internal var currentCourse by mutableStateOf<Course?>(null)
     internal var selected by mutableStateOf<String?>(null)
-    internal var settingsOpen by mutableStateOf(false)   // the Settings tab
+    internal var settingsOpen by mutableStateOf(false)   // the Settings page, opened from the profile menu
     internal var accountOpen by mutableStateOf(false)    // sign-in and server, opened from the profile button
 
     // Preferences. Each is saved the moment it changes.
@@ -167,6 +171,64 @@ class MainActivity : ComponentActivity() {
     internal fun isLocalFolder(course: Course) = course.id.startsWith(LOCAL_FOLDER)
     internal var content by mutableStateOf<Map<String, LectureContent>>(emptyMap())
         private set
+
+    /** Revision data for Home: per-course topics and papers. Null until signed in and loaded. */
+    internal var home by mutableStateOf<HomeData?>(null)
+        private set
+    internal var homeLoading by mutableStateOf(false)
+        private set
+    internal var homeFailed by mutableStateOf(false)
+        private set
+    private var homeOwner = ""
+
+    /** One call pair per course (there is no cross-course endpoint), a few at a time, cached for two minutes. */
+    internal fun loadHome(force: Boolean = false) {
+        val client = api ?: run { home = null; homeFailed = false; return }
+        val owner = owner()
+        val units = account?.courses.orEmpty().filter { it.id != INBOX }
+        // A partial result is never treated as fresh, so the next visit retries the courses that failed.
+        val fresh = home?.let { !it.partial && homeOwner == owner && android.os.SystemClock.elapsedRealtime() - it.loadedAt < 120_000 } == true
+        if (homeLoading || (!force && fresh)) return
+        homeLoading = true
+        jobs.launch {
+            try {
+                val gate = Semaphore(4)
+                val loaded = withContext(Dispatchers.IO) {
+                    units.map { unit -> async { gate.withPermit { runCatching { UnitRevision(unit.id, client.topics(unit.id), client.papers(unit.id)) }.getOrNull() } } }.awaitAll()
+                }
+                if (api !== client) return@launch
+                val ok = loaded.filterNotNull()
+                homeFailed = units.isNotEmpty() && ok.isEmpty()
+                if (!homeFailed) {
+                    home = HomeData(ok, android.os.SystemClock.elapsedRealtime(), partial = ok.size < units.size)
+                    homeOwner = owner
+                }
+            } finally {
+                homeLoading = false
+            }
+        }
+    }
+
+    internal var openTopic by mutableStateOf<RankedTopic?>(null)
+        private set
+    internal var topicDetail by mutableStateOf<TopicDetail?>(null)
+        private set
+    internal var topicFailed by mutableStateOf(false)
+        private set
+
+    internal fun showTopic(ranked: RankedTopic) {
+        val client = api ?: return
+        openTopic = ranked
+        topicDetail = null
+        topicFailed = false
+        jobs.launch {
+            val detail = runCatching { withContext(Dispatchers.IO) { client.topicDetail(ranked.topic.id) } }.getOrNull()
+            if (openTopic?.topic?.id != ranked.topic.id) return@launch
+            if (detail == null) topicFailed = true else topicDetail = detail
+        }
+    }
+
+    internal fun closeTopic() { openTopic = null; topicDetail = null; topicFailed = false }
     private var previews by mutableStateOf<Map<String, LectureContent>>(emptyMap())
     internal val libraryContent get() = previews + content
     private val prefs by lazy { getSharedPreferences("server", MODE_PRIVATE) }
@@ -280,6 +342,7 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("api", apiAddress.trim()).putString("auth", authAddress.trim()).apply()
         accountOpen = false
         loadPreviews(client)
+        loadHome(force = true)
         if (prefs.getBoolean(DICTIONARY_STALE, false)) refreshSavedNotes()
     }
 
@@ -290,6 +353,7 @@ class MainActivity : ComponentActivity() {
         val updated = runCatching { withContext(Dispatchers.IO) { client.account() } }.getOrElse { showToast(ToastKind.Error, "Could not refresh"); return@task }
         account = updated
         loadPreviews(client)
+        loadHome(force = true)
     }
 
     fun devSignIn(apiAddress: String) = task("Connecting") {
@@ -301,6 +365,7 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("api", apiAddress.trim()).apply()
         accountOpen = false
         loadPreviews(client)
+        loadHome(force = true)
     }
 
     private suspend fun loadPreviews(client: RinApi) {
@@ -467,6 +532,9 @@ class MainActivity : ComponentActivity() {
         if (busy.isNotBlank()) return
         api = null
         account = null
+        home = null
+        homeFailed = false
+        closeTopic()
         currentCourse = null
         selected = null
         content = savedContent()

@@ -128,6 +128,14 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
             transcriptComplete = segmentStatuses.isNotEmpty() && segmentStatuses.all { it == "done" })
     }
 
+    fun topics(unit: String): List<Topic> = parseTopics(JSONArray(get("/topics?unit_id=${enc(unit)}&limit=100")), unit)
+
+    fun papers(unit: String): List<PaperRow> = parsePapers(JSONArray(get("/papers?unit_id=${enc(unit)}&limit=100")))
+
+    fun topicDetail(id: String): TopicDetail = parseTopicDetail(JSONObject(get("/topics/${UUID.fromString(id)}?limit=100")))
+
+    private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
+
     private fun token(): String {
         jwt?.takeIf { System.currentTimeMillis() < jwtUntil }?.let { return it }
         val credential = session ?: error("Sign in to send recordings.")
