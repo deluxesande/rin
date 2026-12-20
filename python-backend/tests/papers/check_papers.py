@@ -18,6 +18,7 @@ from services.jobs.delete import delete_expired_jobs
 from services.jobs.update import claim_job, fail_job, requeue_stale
 from services.papers.get import get_papers
 from services.papers.routes import failed_marks, route_counts
+from services.papers.source import exact_question_page
 from services.storage import s3
 from services.topics.get import get_topics
 from services.topics.update import recompute_stats
@@ -41,6 +42,11 @@ def topics(code: str, student_id: str) -> list[dict]:
     assert result is not None
     return result
 
+
+SOURCE_QUOTE = "Answer every task in the space provided. Answer every task in the space provided."
+assert exact_question_page(f"Cover\f{SOURCE_QUOTE}\fEnd", SOURCE_QUOTE) == 2
+assert exact_question_page(f"{SOURCE_QUOTE}\f{SOURCE_QUOTE}", SOURCE_QUOTE) is None
+assert exact_question_page("Define a tree", "Define a tree") is None
 
 PAPER_PDF = text_pdf(["TASK ONE: TREES (10 Marks)\n1a. Define a tree (6 Marks)\n1b. Explain a tree (4 Marks)\n"
                       "TASK TWO: SORTING (10 Marks)\n2. Sort the list (10 Marks)\nTotal: 20\n" + "Answer every task in the space provided. " * 6])
@@ -195,9 +201,28 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
         assert trees["lecturer_hint_count"] == 10 and abs(trees["likely_score"] - 0.975) < 1e-9
         detail = client.get(f"/topics/{trees['id']}", headers=headers).json()
         assert [q["year"] for q in detail["questions"]] == [YEAR, YEAR, YEAR - 9]
+        source_page = f"/papers/{created['paper_id']}/source-pages"
+        with patch("services.papers.source.download_preview_source", side_effect=lambda _, path, limit: path.write_bytes(PAPER_PDF)) as fetch:
+            assert client.get(f"{source_page}/1", headers=other).status_code == 404
+            assert client.get(f"{source_page}/101", headers=headers).status_code == 422
+            fetch.assert_not_called()
+            preview = client.get(f"{source_page}/1", headers=headers)
+            assert preview.status_code == 200, preview.text
+            assert preview.headers["content-type"] == "image/png" and preview.headers["x-source-page-count"] == "1"
+            assert preview.headers["cache-control"] == "private, no-store"
+            assert preview.content.startswith(b"\x89PNG\r\n\x1a\n")
+            assert client.get(f"{source_page}/2", headers=headers).status_code == 404
         questions = client.get(question_path, headers=headers).json()["questions"]
         assert [q["number"] for q in questions] == ["1a", "1b", "2"]
         assert {q["paper_id"] for q in questions} == {created["paper_id"]}
+        linked_source = f"/papers/{created['paper_id']}/questions/{questions[0]['id']}/source-page"
+        with patch("services.papers.source.download_preview_source", side_effect=lambda _, path, limit: path.write_bytes(PAPER_PDF)):
+            assert client.get(linked_source, headers=other).status_code == 404
+            assert client.get(linked_source, headers=headers).status_code == 204
+            with connection() as db:
+                db.execute(update(Question).where(Question.id == questions[0]["id"]).values(content=SOURCE_QUOTE))
+            linked = client.get(linked_source, headers=headers)
+            assert linked.status_code == 200 and linked.headers["x-source-page"] == "1"
         assert client.get(f"{question_path}?limit=1&offset=1", headers=headers).json()["questions"] == questions[1:2]
         assert client.get(question_path, headers=other).status_code == 404
 

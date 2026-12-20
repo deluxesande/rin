@@ -7,6 +7,7 @@ from minio import Minio
 from minio.datatypes import PostPolicy
 from minio.error import S3Error
 from minio.deleteobjects import DeleteObject
+from urllib3 import PoolManager, Timeout
 
 import settings
 
@@ -71,6 +72,31 @@ def get_size(key: str) -> int | None:
 
 def download(key: str, dest: Path) -> None:
     client().fget_object(settings.S3_BUCKET, key, str(dest))
+
+
+@cache
+def preview_client() -> Minio:
+    return Minio(settings.S3_ENDPOINT, settings.S3_ACCESS_KEY, settings.S3_SECRET_KEY,
+                 secure=settings.S3_SECURE, region=REGION,
+                 http_client=PoolManager(timeout=Timeout(connect=3, read=8), retries=False))
+
+
+def download_preview_source(key: str, dest: Path, max_bytes: int) -> bool:
+    try:
+        source = preview_client().get_object(settings.S3_BUCKET, key, length=max_bytes + 1)
+    except S3Error as error:
+        if error.code in ("NoSuchKey", "NoSuchObject", "InvalidRange"):
+            return False
+        raise
+    try:
+        data = source.read(max_bytes + 1)
+    finally:
+        source.close()
+        source.release_conn()
+    if len(data) > max_bytes or not data.startswith(b"%PDF-"):
+        return False
+    dest.write_bytes(data)
+    return True
 
 
 def upload(src: Path, key: str, content_type: str) -> None:
