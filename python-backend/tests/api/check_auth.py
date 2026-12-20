@@ -52,12 +52,12 @@ with test_db(), TestClient(main.app) as client:
     assert client.post(f"/jobs/{job}/uploaded").status_code == 404
     assert client.post(f"/transcripts/{first}/segments", json={"seq": 0, "filename": "a.wav"}).status_code == 404
 
-    # 3. Paper jobs are shared, including confirmation; text jobs stay private.
+    # 3. Paper jobs without a course are not visible; text jobs stay private.
     paper_job, text_job = str(uuid4()), str(uuid4())
     with connection() as db:
         db.execute(insert(Job).values(id=paper_job, kind="paper", object_key="test.pdf", status="done"))
         db.execute(insert(Job).values(id=text_job, kind="text", object_key="", transcript_id=second, status="done"))
-    assert client.get(f"/jobs/{paper_job}").status_code == 200
-    assert client.post(f"/jobs/{paper_job}/uploaded").json() == {"status": "done"}
+    assert client.get(f"/jobs/{paper_job}").status_code == 404
+    assert client.post(f"/jobs/{paper_job}/uploaded").status_code == 404
     assert client.get(f"/jobs/{text_job}").status_code == 404
 print("ok: auth and ownership")

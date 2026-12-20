@@ -2,18 +2,21 @@ from sqlalchemy import select
 
 from services.db.engine import connection
 from services.db.ids import valid_uuid
-from services.db.models import Chunk, Job, Transcript
+from services.db.models import Chunk, CourseUnit, Job, Paper, Transcript
 
 CHUNK_COLUMNS = ["idx", "duration_ms", "size_bytes", "start_ms", "pause_before_ms", "loudness_db", "transcript"]
 
 
-def get_job(job_id: str, student_id: str | None = None) -> dict | None:
+def get_job(job_id: str, student_id: str | None = None, *, confirm_upload: bool = False) -> dict | None:
     if not valid_uuid(job_id):
         return None
     stmt = select(Job.status, Job.chunks, Job.object_key, Job.transcript_id, Job.seq).where(Job.id == job_id)
     if student_id is not None:
+        papers = select(Paper.id).join(CourseUnit, CourseUnit.id == Paper.unit_id).where(CourseUnit.owner_id == student_id)
+        if confirm_upload:
+            papers = papers.where(Paper.student_id == student_id)
         stmt = stmt.where(
-            (Job.kind == "paper") | Job.transcript_id.in_(
+            Job.paper_id.in_(papers) | Job.transcript_id.in_(
                 select(Transcript.id).where(Transcript.student_id == student_id)
             )
         )

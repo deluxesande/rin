@@ -1,7 +1,8 @@
 from sqlalchemy import func, select
 
 from services.db.engine import connection
-from services.db.models import Job, Paper, Question, Topic
+from services.db.ids import valid_uuid
+from services.db.models import CourseUnit, Job, Paper, Question, Topic
 from services.units.get import resolve_unit
 
 
@@ -19,9 +20,32 @@ def get_papers(unit_code: str, student_id: str, limit: int = 50, offset: int = 0
     with connection() as db:
         rows = db.execute(select(
             Paper.id, Paper.year, Paper.title, Paper.created_at, Job.id.label("job_id"), Job.status, preview.label("preview"),
+            func.coalesce((Paper.student_id == student_id) & Job.status.in_(["failed", "uploading"]), False).label("can_retry"),
         ).outerjoin(Job, Job.paper_id == Paper.id).where(Paper.unit_id == unit_id)
           .order_by(Paper.year.desc(), Paper.created_at.desc(), Paper.id).limit(limit).offset(offset)).mappings().all()
     return [dict(row) for row in rows]
+
+
+def get_paper_questions(paper_id: str, student_id: str, limit: int, offset: int) -> dict | None:
+    if not valid_uuid(paper_id):
+        return None
+    with connection() as db:
+        paper = db.execute(select(Paper.id, Paper.title, Paper.year, CourseUnit.code.label("unit_id"), Job.status)
+                           .join(CourseUnit, CourseUnit.id == Paper.unit_id)
+                           .outerjoin(Job, Job.paper_id == Paper.id)
+                           .where(Paper.id == paper_id, CourseUnit.owner_id == student_id)).mappings().first()
+        if paper is None:
+            return None
+        if paper["status"] != "done":
+            return {**paper, "questions": []}
+        leading_number = func.substring(Question.number, "^[0-9]+")
+        questions = db.execute(select(
+            Question.id, Question.paper_id, Question.past_paper_year.label("year"), Question.number,
+            Question.marks, Question.question_type, Question.content,
+        ).where(Question.paper_id == paper_id)
+          .order_by(func.length(leading_number).nulls_last(), leading_number, Question.number, Question.id)
+          .limit(limit).offset(offset)).mappings().all()
+    return {**paper, "questions": [dict(question) for question in questions]}
 
 
 def get_paper(paper_id: str) -> dict | None:
