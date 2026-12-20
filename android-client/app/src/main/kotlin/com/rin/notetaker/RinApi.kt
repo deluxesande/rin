@@ -147,6 +147,32 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         }
     }
 
+    fun paperSourcePage(paperId: String, page: Int, questionId: String? = null): PaperSourcePage? {
+        require(page in 1..MAX_PAPER_SOURCE_PAGES)
+        val id = UUID.fromString(paperId)
+        val path = if (questionId == null) "/papers/$id/source-pages/$page"
+            else "/papers/$id/questions/${UUID.fromString(questionId)}/source-page"
+        val connection = connect("$api$path")
+        try {
+            connection.setRequestProperty("Accept", "image/png")
+            connection.setRequestProperty("Authorization", authorization())
+            val status = verify(connection, "Load source page")
+            if (status == HttpURLConnection.HTTP_NO_CONTENT && questionId != null) return null
+            check(status == HttpURLConnection.HTTP_OK && connection.contentType == "image/png")
+            val count = connection.getHeaderField("X-Source-Page-Count").toIntOrNull() ?: error("Missing page count")
+            val number = connection.getHeaderField("X-Source-Page").toIntOrNull() ?: error("Missing page number")
+            require(validPaperSourcePage(number, count) && (questionId != null || number == page))
+            val png = connection.inputStream.use(::readPaperSourceImage)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+            require(bounds.outWidth in 1..1600 && bounds.outHeight in 1..1600)
+            val image = checkNotNull(android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size))
+            return PaperSourcePage(number, count, image)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun paperJobStatus(jobId: String): String = JSONObject(get("/jobs/${UUID.fromString(jobId)}")).getString("status")
 
     private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
