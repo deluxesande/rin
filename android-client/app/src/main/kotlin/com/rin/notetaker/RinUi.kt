@@ -1,10 +1,13 @@
 package com.rin.notetaker
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -42,15 +45,20 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
@@ -58,13 +66,20 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -72,6 +87,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 private val settle = CubicBezierEasing(.23f, 1f, .32f, 1f)
 
@@ -371,50 +387,134 @@ internal fun RinSettingRow(label: String, detail: String? = null, onClick: (() -
 
 private class ProcessingPalette(val highlight: Color, val light: Color, val body: Color, val edge: Color)
 
-private val uploadLight = ProcessingPalette(Color(0xFFFFF1CF), Color(0xFFFFD68C), Color(0xFFF2B35A), Color(0xFFC77B1E))
-private val uploadDark = ProcessingPalette(Color(0xFFFFE4AB), Color(0xFFFFCA78), Color(0xFFE8A852), Color(0xFF9A5C25))
-private val processingLight = ProcessingPalette(Color(0xFFF1F1F1), Color(0xFFD7D7D7), Color(0xFFAEAEAE), Color(0xFF818181))
-private val processingDark = ProcessingPalette(Color(0xFFD4D4D4), Color(0xFFB0B0B0), Color(0xFF878787), Color(0xFF595959))
+// A calm warm disc shaded like the orb. The glyph is a standard Reicon, so the state reads at a glance.
+private class FailureDisc(val palette: ProcessingPalette, val glyph: Color)
+private val failureLight = FailureDisc(ProcessingPalette(Color(0xFFFFF0E9), Color(0xFFFBD9CB), Color(0xFFF1B9A4), Color(0xFFD98F75)), Color(0xFF6E2F20))
+private val failureDark = FailureDisc(ProcessingPalette(Color(0xFF8A5042), Color(0xFF6D392D), Color(0xFF572C23), Color(0xFF3D1F19)), Color(0xFFFFDCCF))
 
 @Composable
-internal fun RinProcessingMark(uploading: Boolean, modifier: Modifier = Modifier) {
-    val dark = rinDark()
-    val palette = if (uploading) {
-        if (dark) uploadDark else uploadLight
-    } else {
-        if (dark) processingDark else processingLight
+private fun RinFailureMark(work: LectureWork) {
+    val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val arrival = remember(work) { Animatable(0f) }
+    LaunchedEffect(arrival) {
+        if (motionScale?.scaleFactor == 0f) arrival.snapTo(1f)
+        else arrival.animateTo(1f, tween(240, easing = settle))
     }
-    val infinite = rememberInfiniteTransition(label = "Note progress")
-    val breath by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(1500, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "Breath")
-    val ripple by infinite.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "Ripple")
-    val glow = palette.body
-    Canvas(modifier.size(112.dp).semantics { contentDescription = if (uploading) "Uploading" else "Processing" }) {
-        val c = center
-        val r = (22f + 4f * breath).dp.toPx()
-        drawCircle(Brush.radialGradient(0f to glow.copy(alpha = .38f), 1f to Color.Transparent, center = c, radius = r * 2.4f), r * 2.4f, c)
-        drawCircle(glow.copy(alpha = (1f - ripple) * (1f - ripple) * .5f), r * (1.1f + .9f * ripple), c, style = Stroke(2.dp.toPx() * (1f - ripple) + 1f))
-        val lit = Offset(c.x - .3f * r, c.y - .34f * r)
-        drawCircle(Brush.radialGradient(0f to palette.highlight, .35f to palette.light, .7f to palette.body,
-            1f to palette.edge, center = lit, radius = 1.5f * r), r, c)
+    val disc = if (rinDark()) failureDark else failureLight
+    val icon = when (work) {
+        LectureWork.UploadFailed -> "cloudError"
+        LectureWork.NotesFailed -> "documentError"
+        else -> "warning"
+    }
+    Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(96.dp)) {
+            val p = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
+            val r = (26f + 2f * p).dp.toPx()
+            val halo = (46f - 6f * p).dp.toPx()
+            drawCircle(Brush.radialGradient(0f to disc.palette.body.copy(alpha = .30f * p), 1f to Color.Transparent,
+                center = center, radius = halo), halo, center)
+            val lit = Offset(center.x - .3f * r, center.y - .34f * r)
+            drawCircle(Brush.radialGradient(0f to disc.palette.highlight, .35f to disc.palette.light, .7f to disc.palette.body,
+                1f to disc.palette.edge, center = lit, radius = 1.5f * r), r * (.94f + .06f * p), center)
+        }
+        Box(Modifier.graphicsLayer {
+            val p = if (motionScale?.scaleFactor == 0f) 1f else arrival.value
+            alpha = p
+            translationY = 4.dp.toPx() * (1f - p)
+        }) { Glyph(icon, tint = disc.glyph, size = 28.dp) }
+    }
+}
+
+/** One quiet line under the working orb. Changes only on real stage or stall changes, cross-fading with a small rise and a hint of blur. */
+@Composable
+private fun RinProcessingLine(step: Int?, uploadProgress: Float?) {
+    val reduced = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
+    // New upload bytes or a new stage restart the stall clock, so the reassurance only follows a real standstill.
+    val stallKey = step to uploadProgress?.let { (it * 100).toInt() }
+    var stalled by remember(stallKey) { mutableStateOf(false) }
+    LaunchedEffect(stallKey) { stallAfterMs(step)?.let { delay(it); stalled = true } }
+    val line = processingLine(step, stalled)
+    val breath = remember(step) { Animatable(0f) }
+    LaunchedEffect(step, reduced) {
+        if (reduced || step == null) return@LaunchedEffect
+        repeat(ORB_BREATH_CYCLES) {
+            breath.animateTo(1f, tween(ORB_BREATH_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            breath.animateTo(0f, tween(ORB_BREATH_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        }
+    }
+    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+    Box(Modifier.widthIn(max = 320.dp).graphicsLayer { alpha = if (reduced || step == null) 1f else .82f + .18f * breath.value }
+        .clearAndSetSemantics {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = processingAnnouncement(step, stalled)
+        }, contentAlignment = Alignment.Center) {
+        androidx.compose.animation.AnimatedContent(line, transitionSpec = {
+            if (reduced) androidx.compose.animation.fadeIn(tween(160)) togetherWith androidx.compose.animation.fadeOut(tween(120))
+            else (androidx.compose.animation.fadeIn(tween(220, easing = settle)) + androidx.compose.animation.slideInVertically(tween(220, easing = settle)) { rise })
+                .togetherWith(androidx.compose.animation.fadeOut(tween(140, easing = settle)) + androidx.compose.animation.slideOutVertically(tween(140, easing = settle)) { -rise })
+                .using(androidx.compose.animation.SizeTransform(clip = false))
+        }, label = "Processing line") { text ->
+            val blur by transition.animateDp(label = "Line blur") { if (it == androidx.compose.animation.EnterExitState.Visible) 0.dp else 2.dp }
+            Text(text, Modifier.then(if (!reduced && blur > 0.dp) Modifier.blur(blur, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded) else Modifier),
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+internal fun RinLectureStatus(
+    work: LectureWork, known: Boolean, transcriptComplete: Boolean, hasTranscript: Boolean, retry: (() -> Unit)?, enabled: Boolean,
+    uploadProgress: Float? = null,
+) {
+    val step = processingStep(work, known, transcriptComplete)
+    val working = work == LectureWork.Uploading || work == LectureWork.Processing
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (working) {
+            ProcessingOrb(orbMotion(step, uploadProgress.takeIf { work == LectureWork.Uploading }), rinDark(), Modifier.size(96.dp))
+            Spacer(Modifier.height(6.dp))
+            RinProcessingLine(step, uploadProgress.takeIf { work == LectureWork.Uploading })
+            return@Column
+        }
+        RinFailureMark(work)
+        val copy = lectureStatusCopy(work, hasTranscript, retry != null, known)
+        // One announcement per change: the headline and detail, read as a single live string.
+        Column(Modifier.widthIn(max = 320.dp).clearAndSetSemantics {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = listOf(copy.heading, copy.detail).joinToString(". ")
+        }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(copy.heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(copy.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        if (retry != null) {
+            Spacer(Modifier.height(8.dp))
+            RinButton("Try again", retry, kind = RinButtonKind.Text, enabled = enabled)
+        }
     }
 }
 
 /** Where a note lives. Tapping it opens the folder picker, so filing a note is one tap from the note itself. */
 @Composable
-internal fun RinFolderBadge(name: String, onClick: () -> Unit) {
+internal fun RinFolderBadge(name: String, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) .96f else 1f, spring(dampingRatio = 1f, stiffness = 700f), label = "Badge press")
-    Row(Modifier.graphicsLayer { scaleX = press; scaleY = press }.heightIn(min = 40.dp).clip(CircleShape).background(colors.surfaceContainer)
+    val action = if (onClick == null) Modifier else Modifier
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = "Change folder", onClick = onClick)
-        .padding(start = 12.dp, end = 10.dp).semantics { contentDescription = "Folder: $name. Change folder" },
+        .semantics { contentDescription = "Folder: $name. Change folder" }
+    Row(Modifier.graphicsLayer { scaleX = press; scaleY = press }.heightIn(min = 40.dp).clip(CircleShape).background(colors.surfaceContainer)
+        .then(action).padding(start = 12.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph("folder", tint = colors.onSurface, size = 18.dp)
         Spacer(Modifier.width(8.dp))
         Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-        Spacer(Modifier.width(2.dp))
-        Box(Modifier.graphicsLayer { rotationZ = -90f }) { Glyph("back", tint = colors.onSurfaceVariant, size = 16.dp) }
+        if (onClick != null) {
+            Spacer(Modifier.width(2.dp))
+            Box(Modifier.graphicsLayer { rotationZ = -90f }) { Glyph("back", tint = colors.onSurfaceVariant, size = 16.dp) }
+        }
     }
 }

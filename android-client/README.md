@@ -14,14 +14,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Record and send
 
-1. Tap or hold the centered **mic** and grant microphone access. Tap the mic again (or press Android Back) to stop. The app saves mono AAC in an `.m4a` file on the phone even when offline. Recordings shorter than three seconds prompt you to keep or discard them after a normal stop.
-2. To process a recording, sign in under **Account** with the Rin API and Better Auth origins. Use HTTPS for both origins and the object store outside local debug testing.
-3. If signed in with **Process automatically** enabled, a normal stop submits the recording to its assigned course or creates and uses your **Inbox** if none is assigned. Otherwise, open the saved recording, choose a course, and tap **Send to Rin**. Use the same action to retry a failed upload. Moving an uploaded recording changes its filing on the phone, not its course on the server.
-4. The note appears automatically when processing finishes. **Notes** renders Markdown (including `<u>…</u>` for inline underline); **Transcript** stays plain text.
+1. Tap or hold the centered **mic** icon and grant microphone access. After capture starts, **New note** appears and the orb grows in place around the same bottom mic. Tap the same mic again (or press Android Back) to stop and save without leaving **New note**. Press Back again to return to where you started. This works offline; the file is saved as mono AAC in an `.m4a` container in app-private storage.
+2. In **Account**, enter the Rin API origin and Better Auth origin and sign in with an existing student account. Use HTTPS for both origins and for the object store. Make sure at least one course is available on the server.
+3. When signed in with automatic processing enabled, stopping a normal recording saves it and starts the upload. Very short recordings ask whether to keep or discard. If you are offline or turned off automatic processing, reopen the saved recording and use **More actions** to choose where to send it. If an upload or note-generation attempt fails and can be retried, tap **Try again** under the status message.
+4. **New note** uses the Lecture layout. It shows the transcript when the server returns completed text after capture and upload, not while the microphone is live. **Notes** renders Markdown; **Transcript** stays plain text. Transcript blocks fade in from the bottom up; with system animations off they appear without it. Use `<u>…</u>` for inline underline.
 
 The app creates a transcript, registers sequence `0`, posts the file directly to the signed storage URL, confirms the job, and declares `expected_segments: 1`. A retry reuses the recorded transcript ID and segment sequence once they have been saved. If the very first create request commits on the server but its response never reaches the phone, the current server API cannot deduplicate a retry of that create request. Local audio is retained after submission. Server/auth tokens are kept in memory; sign in again after restarting the app to see account-bound recordings.
 
-Debug builds allow HTTP only for loopback and the Android emulator's host alias (`10.0.2.2`). The default API and auth origins use `127.0.0.1` on ports 8000 and 3000. Signed storage URLs must also be reachable from the device; set the backend's `S3_PUBLIC_ENDPOINT` to the matching host and port.
+Debug builds allow HTTP only for loopback and the Android emulator's host alias (`10.0.2.2`). The default API and auth origins use `127.0.0.1` on ports 8000 and 3000; use `adb reverse` for host loopback. Signed storage URLs must also be reachable from the device; set the backend's `S3_PUBLIC_ENDPOINT` to the matching host and port. Do not use cleartext with real accounts or on a phone over a shared network.
 
 ## Emulator smoke test
 
@@ -29,9 +29,13 @@ Run `python3 tools/smoke_server.py` from `android-client/` and install the debug
 
 1. Before signing in, record a few seconds, tap the mic again to stop and save, then force-stop and relaunch Rin. The lecture should still be in **Recent lectures** with **Saved on device**.
 2. In **Account**, use `http://10.0.2.2:18080` for both origins and sign in as `demo@example.test` with password `fixture-only`. Do not use real credentials with this fixture.
-3. Open the recording, select **Biology**, and tap **Send to Rin**. Expect **Processing** and successful requests for transcript creation, segment registration, storage upload, job confirmation, and finish in the fixture log. `ffprobe /tmp/rin-android-smoke.m4a` can verify the uploaded audio format.
+3. Open the recording and use **More actions** to send it to **Biology**. Expect the processing orb and successful requests for transcript creation, segment registration, storage upload, job confirmation, and finish in the fixture log. `ffprobe /tmp/rin-android-smoke.m4a` can verify the uploaded audio format.
 4. Open *Cellular energy* and check that the Notes tab renders the heading, bold, italics, underline, list, link, table, and code block. The Transcript tab should show plain text. Go back to the library, search `Biology`, and verify both the matching course and its lecture appear. Clear the query to show both courses again.
 5. Check the folder preview, recorder, and reader in light and dark mode with enlarged text. See [DESIGN.md](../DESIGN.md) for the Android UI rules.
+
+**Progress cues:** the line under the orb and the orb's motion (energy, drift speed, warmth) use real state only; the line turns reassuring when a known stage shows no change for a while. Transcription and notes have no percentage because the backend reports only queued, processing, done or failed per stage.
+
+**Retry regression:** Start a fresh fixture with `python3 tools/smoke_server.py --retry-notes` and repeat steps 1–3. After notes fail, leave the lecture, reopen it and tap **Try again** within four seconds. The fixture delays the second `/finish` for nine seconds. The transcript must stay visible with the processing orb throughout, without a failed toast or another retry button. Notes should appear on the next poll.
 
 ## Deleting a folder
 

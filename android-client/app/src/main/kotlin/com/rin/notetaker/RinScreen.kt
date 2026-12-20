@@ -2,6 +2,7 @@ package com.rin.notetaker
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -30,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
@@ -41,13 +43,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
@@ -91,6 +94,7 @@ private val pageShape = RoundedCornerShape(12.dp)
 
 internal sealed interface RinMenu {
     data class ForLecture(val lecture: Lecture) : RinMenu
+    data class SendLecture(val lecture: Lecture) : RinMenu
     data class ForFolder(val course: Course) : RinMenu
     data class MoveLecture(val lecture: Lecture) : RinMenu
     data class ConfirmDeleteFolder(val course: Course) : RinMenu
@@ -117,6 +121,8 @@ internal fun RinScreen(app: MainActivity) {
       Box(Modifier.fillMaxSize()) {
         val selected = app.lectures.firstOrNull { it.id == app.selected && app.visible(it) }
         val recording = app.recordingSince
+        val newNote = app.newNote
+        val newLecture = (newNote as? NewNoteSession.Saved)?.let { note -> app.lectures.firstOrNull { it.id == note.lectureId } }
         var listView by rememberSaveable { mutableStateOf(false) }
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var activityOpen by rememberSaveable { mutableStateOf(false) }
@@ -133,6 +139,7 @@ internal fun RinScreen(app: MainActivity) {
         val back: () -> Unit = {
             app.message = ""
             when {
+                newNote != null -> app.closeNewNote()
                 moving != null -> menu = null
                 app.accountOpen -> app.accountOpen = false
                 app.selected != null -> app.selected = null
@@ -142,14 +149,16 @@ internal fun RinScreen(app: MainActivity) {
             }
         }
         val subpage = moving != null || selected != null || app.currentCourse != null || app.accountOpen || activityOpen
-        BackHandler(subpage || app.settingsOpen || recording != null) {
-            if (recording != null) app.stopRecording() else back()
+        val goBack = { if (recording != null) app.stopRecording() else back() }
+        BackHandler(subpage || app.settingsOpen || newNote != null || recording != null) {
+            goBack()
         }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 // Top-level tabs carry their own large heading, so only subpages get a header.
-                if (subpage) RinHeader(when {
+                if (newNote != null) RinHeader("Lecture", goBack)
+                else if (subpage) RinHeader(when {
                     moving != null -> "Move to folder"
                     app.accountOpen -> "Account"
                     selected != null -> "Lecture"
@@ -171,6 +180,7 @@ internal fun RinScreen(app: MainActivity) {
                     }
                 } else if (selected == null && !activityOpen) RinNavBar(if (app.settingsOpen && !app.accountOpen) NAV_SETTINGS else tab, recording, app.busy.isNotEmpty(),
                     app::recordingAmplitude, onStart = app::startRecording, onStop = { app.stopRecording() }) { destination ->
+                    app.closeNewNote()
                     app.message = ""
                     app.selected = null
                     app.currentCourse = null
@@ -180,13 +190,14 @@ internal fun RinScreen(app: MainActivity) {
                 }
             },
         ) { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).imePadding()
-                .then(if (recording != null) Modifier.clearAndSetSemantics { }
-                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
-                else Modifier)) {
-                if (app.busy.isNotBlank()) RinProgress()
+            Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
+                val workId = newLecture?.id ?: selected?.id
+                if (app.busy.isNotBlank() && !(workId != null &&
+                        (app.uploadingLectureId == workId || app.busy == "Retrying notes"))) RinProgress()
                 Box(Modifier.fillMaxSize()) {
-                    if (moving != null) {
+                    if (newNote != null) {
+                        NewNoteContent(app, newNote)
+                    } else if (moving != null) {
                         FolderPicker(app, destinations, pickedFolder) { pickedFolder = it }
                     } else originState.SaveableStateProvider("main-content") {
                         when {
@@ -213,6 +224,51 @@ internal fun RinScreen(app: MainActivity) {
     }
 }
 
+@Composable
+private fun NewNoteContent(app: MainActivity, note: NewNoteSession) {
+    val id = (note as? NewNoteSession.Saved)?.lectureId
+    val lecture = app.lectures.firstOrNull { it.id == id }
+    val result = lecture?.let { app.content[it.id] ?: it.saved }
+    val title = result?.title?.takeIf(String::isNotBlank)
+    val body = result?.notes?.takeIf(String::isNotBlank)
+    val transcript = result?.takeIf { it.transcriptComplete }?.transcript?.takeIf(String::isNotBlank)
+    var showNotes by rememberSaveable(id) { mutableStateOf(false) }
+    var transcriptPlayed by remember(id) { mutableStateOf(false) }
+    val startedDate = remember(app.recordingSince) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date()) }
+    val folder = lecture?.let { lectureFolderName(app, it) } ?: app.currentCourse?.name ?: "No folder"
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)
+        .semantics { paneTitle = "New note" }) {
+        LectureHeading(title ?: "New note", lecture?.let(::date) ?: startedDate, folder, placeholder = title == null)
+        Spacer(Modifier.height(16.dp))
+        if (body != null && transcript != null) {
+            RinTabs(listOf("Notes", "Transcript"), if (showNotes) 0 else 1, { showNotes = it == 0 })
+            Spacer(Modifier.height(12.dp))
+        }
+        val work = lecture?.let { lectureWork(app, it, result) }
+        if (lecture != null && work != null) {
+            LectureStatus(app, lecture, work)
+            if (body != null || transcript != null) Spacer(Modifier.height(12.dp))
+        }
+        if (body != null && (showNotes || transcript == null)) {
+            SelectionContainer(Modifier.padding(bottom = 32.dp)) { NoteMarkdown(body) }
+        } else if (transcript != null) {
+            RevealedTranscript(transcript, id, transcriptPlayed, { transcriptPlayed = true }, Modifier.padding(bottom = 32.dp))
+        } else if (work == null) {
+            val placeholder = when {
+                note == NewNoteSession.Recording -> "Recording audio…"
+                note == NewNoteSession.Discarded -> "Recording discarded."
+                lecture == null -> "The recording wasn’t saved."
+                app.shortRecording?.id == lecture.id -> "Choose whether to save this short recording."
+                result?.isComplete == true -> "Processing finished. No notes are available."
+                else -> "Recording saved on this device. No notes yet."
+            }
+            Text(placeholder, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
 /** Debug builds only: which microphone is live and what level it hears, so a still orb can be told from a dead mic. */
 @Composable
 private fun MicReadout(app: MainActivity, modifier: Modifier) {
@@ -232,15 +288,30 @@ private fun MicReadout(app: MainActivity, modifier: Modifier) {
 private fun RinMenus(app: MainActivity, menu: RinMenu?, setMenu: (RinMenu?) -> Unit) {
     val done = { setMenu(null); app.showToast(ToastKind.Success) }
     when (menu) {
-        is RinMenu.ForLecture -> RinActionSheet(title(menu.lecture, app.libraryContent[menu.lecture.id]), date(menu.lecture), listOf(
-            SheetAction("move", "Move to folder") { next -> next { setMenu(RinMenu.MoveLecture(menu.lecture)) } },
-            SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameLecture(menu.lecture)) } },
-            SheetAction("share", "Share") { next -> next { done() } },
-            SheetAction("trash", "Delete", destructive = true, enabled = app.busy.isBlank()) { next -> next {
-                if (menu.lecture.remoteId.isNotBlank()) setMenu(RinMenu.ConfirmDeleteLecture(menu.lecture))
-                else { setMenu(null); app.deleteLecture(menu.lecture) }
-            } },
-        )) { setMenu(null) }
+        is RinMenu.ForLecture -> {
+            val lecture = app.lectures.firstOrNull { it.id == menu.lecture.id } ?: return
+            val actions = buildList {
+                if (hasManualSend(app, lecture)) add(manualSendAction(app, lecture, setMenu))
+                add(SheetAction("move", "Move to folder") { next -> next { setMenu(RinMenu.MoveLecture(lecture)) } })
+                add(SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameLecture(lecture)) } })
+                add(SheetAction("share", "Share") { next -> next { done() } })
+                add(SheetAction("trash", "Delete", destructive = true, enabled = app.busy.isBlank()) { next -> next {
+                    if (lecture.remoteId.isNotBlank()) setMenu(RinMenu.ConfirmDeleteLecture(lecture))
+                    else { setMenu(null); app.deleteLecture(lecture) }
+                } })
+            }
+            RinActionSheet(title(lecture, app.libraryContent[lecture.id]), date(lecture), actions) { setMenu(null) }
+        }
+        is RinMenu.SendLecture -> {
+            val lecture = app.lectures.firstOrNull { it.id == menu.lecture.id } ?: return
+            val courses = app.uploadCourses(lecture)
+            RinActionSheet("Choose a course", if (courses.isEmpty()) "No courses available" else null, courses.map { course ->
+                SheetAction("upload", "Send to ${course.name}", enabled = app.busy.isBlank()) { next -> next {
+                    setMenu(null)
+                    app.sendRecording(lecture, course.id)
+                } }
+            }) { setMenu(null) }
+        }
         is RinMenu.ForFolder -> RinActionSheet(menu.course.name, lectureCount(app.folderLectures(menu.course).count(app::visible)), buildList {
             add(SheetAction("edit", "Rename") { next -> next { setMenu(RinMenu.RenameFolder(menu.course)) } })
             add(SheetAction("folderAdd", "New folder") { next -> next { setMenu(RinMenu.NewFolder) } })
@@ -530,8 +601,6 @@ private fun RinNavBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val active = recording != null
-    var lastStart by remember { mutableLongStateOf(0L) }
-    if (recording != null) lastStart = recording
     // Critically damped and interruptible: tapping mid-transition re-targets from the current position.
     val presence by animateFloatAsState(if (active) 1f else 0f,
         spring(dampingRatio = 1f, stiffness = 260f, visibilityThreshold = .002f), label = "Orb presence")
@@ -552,7 +621,7 @@ private fun RinNavBar(
             leadingDestinations.forEach { NavSlot(it, selected == it.id, !active) { onSelect(it.id) } }
             Box(Modifier.weight(1f).height(BAR_ROW), contentAlignment = Alignment.Center) {
                 Box(Modifier.offset { IntOffset(0, -(IDLE_LIFT.toPx() + (ORB_LIFT - IDLE_LIFT).toPx() * presence).roundToInt()) }, contentAlignment = Alignment.Center) {
-                    if (presence > 0f) RecordingSignal(lastStart, readAmplitude, presence, rinDark(), Modifier.drawsOutsideLayout(380.dp))
+                    if (presence > 0f) RecordingSignal(recording, readAmplitude, presence, rinDark(), Modifier.drawsOutsideLayout(380.dp))
                     RecordControl(active, recordDisabled, onStart, onStop)
                 }
             }
@@ -584,11 +653,13 @@ private fun RowScope.NavSlot(destination: NavDestination, selected: Boolean, ena
 private fun RecordControl(active: Boolean, disabled: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val dark = rinDark()
+    val darkBadge = Color(0xFF71695F)
+    val idleFill = if (dark) darkBadge else colors.onSurface
     val hapticsOn = LocalRinHaptics.current
     val spec = tween<Color>(320, easing = CubicBezierEasing(.23f, 1f, .32f, 1f))
     // The disc hands over to the orb as it grows; the icon keeps its shape, size and weight throughout.
-    val fill by animateColorAsState(if (active) Color.Transparent else colors.onSurface, spec, label = "Mic fill")
-    val ink by animateColorAsState(if (active && !dark) Color.White else colors.surface, spec, label = "Mic icon")
+    val fill by animateColorAsState(if (active) Color.Transparent else idleFill, spec, label = "Mic fill")
+    val ink by animateColorAsState(if (active) Color.White else colors.surface, spec, label = "Mic icon")
     val enabled = active || !disabled
     val haptic = LocalHapticFeedback.current
     val begin = { if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress); onStart() }
@@ -601,40 +672,42 @@ private fun RecordControl(active: Boolean, disabled: Boolean, onStart: () -> Uni
             contentDescription = if (active) "Stop and save recording" else "Record lecture"
             if (active) { stateDescription = "Recording"; liveRegion = LiveRegionMode.Polite }
         }, contentAlignment = Alignment.Center) {
-        Glyph("mic", tint = ink)
+        if (dark) {
+            // The pearl orb is too pale for white ink without backing; this is not a second control.
+            Box(Modifier.size(34.dp).background(darkBadge, CircleShape), contentAlignment = Alignment.Center) {
+                Glyph("mic", tint = Color.White)
+            }
+        } else Glyph("mic", tint = ink)
     }
 }
 
 @Composable
 private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -> Unit) {
-    val result = app.content[lecture.id]
-    val courses = app.account?.courses.orEmpty()
-    var course by rememberSaveable(lecture.id, lecture.unit) { mutableStateOf(lecture.unit) }
+    val result = app.content[lecture.id] ?: lecture.saved
+    val work = lectureWork(app, lecture, result)
     var transcript by rememberSaveable(lecture.id) { mutableStateOf(false) }
     var selection by remember(lecture.id) { mutableStateOf(TextFieldValue()) }
     var correcting by remember(lecture.id) { mutableStateOf<String?>(null) }
     val idle = app.busy.isBlank()
-    val hasContent = result != null && (result.notes.isNotBlank() || result.transcript.isNotBlank())
+    val hasNotes = !result?.notes.isNullOrBlank()
+    val hasTranscript = !result?.transcript.isNullOrBlank()
+    val hasContent = hasNotes || hasTranscript
+    val showTabs = hasNotes && hasTranscript
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text(title(lecture, result ?: app.libraryContent[lecture.id]), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        val folderId = lecture.folder.ifBlank { lecture.unit }
-        val folderName = when {
-            folderId.isBlank() -> "No folder"
-            else -> app.libraryCourses.firstOrNull { it.id == folderId }?.name ?: if (folderId == INBOX) "Inbox" else folderId
+        LectureHeading(title(lecture, result ?: app.libraryContent[lecture.id]), date(lecture), lectureFolderName(app, lecture)) {
+            onMenu(RinMenu.MoveLecture(lecture))
         }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(date(lecture), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            RinFolderBadge(folderName) { onMenu(RinMenu.MoveLecture(lecture)) }
-        }
-        if (result?.status != "done" || !hasContent) {
-            Spacer(Modifier.height(28.dp))
-            LectureStatus(app, lecture, result, courses, course, { course = it }, idle)
+        Spacer(Modifier.height(16.dp))
+        if (showTabs) RinTabs(listOf("Notes", "Transcript"), if (transcript) 1 else 0, { transcript = it == 1 })
+        if (work != null) {
+            if (showTabs) Spacer(Modifier.height(16.dp))
+            LectureStatus(app, lecture, work)
+            if (hasContent && !showTabs) Spacer(Modifier.height(16.dp))
+        } else if (!hasContent) {
+            Text(if (lecture.submitted) "No notes available." else "Saved on device", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (result != null && hasContent) {
-            Spacer(Modifier.height(16.dp))
-            RinTabs(listOf("Notes", "Transcript"), if (transcript) 1 else 0, { transcript = it == 1 })
-            if (transcript) {
+            if (hasTranscript && (!hasNotes || transcript)) {
                 // Read-only but selectable: select a misheard word, then teach Rin its right spelling.
                 val text = result.transcript.ifBlank { "No transcript yet." }
                 val field = selection.takeIf { it.text == text } ?: TextFieldValue(text)
@@ -659,36 +732,71 @@ private fun LectureView(app: MainActivity, lecture: Lecture, onMenu: (RinMenu) -
 }
 
 @Composable
-private fun LectureStatus(
-    app: MainActivity,
-    lecture: Lecture,
-    result: LectureContent?,
-    courses: List<Course>,
-    course: String,
-    onCourseSelected: (String) -> Unit,
-    idle: Boolean,
-) {
-    val uploading = app.uploadingLectureId == lecture.id
-    val failed = result?.status == "failed"
-    val processing = uploading || (lecture.submitted && !failed && result?.status != "done")
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Nothing to read or tick off: a breathing mark while it works, a warning mark if it could not.
-        if (processing) RinProcessingMark(uploading = uploading)
-        else if (failed) {
-            Box(Modifier.size(72.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.error.copy(alpha = .1f)),
-                contentAlignment = Alignment.Center) { Glyph("warning", "Failed", tint = MaterialTheme.colorScheme.error, size = 30.dp) }
-            if (result?.canRetryNotes == true) RinButton("Retry notes", { app.retryNotes(lecture) }, kind = RinButtonKind.Soft, enabled = idle)
-        }
-        if (!lecture.submitted) {
-            if (app.account == null) RinButton("Sign in to send", { app.accountOpen = true }, kind = RinButtonKind.Soft)
-            else if (!uploading) {
-                if (lecture.unit.isBlank()) Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    courses.forEach { item -> RinChoiceRow(item.name, item.id == course, idle) { onCourseSelected(item.id) } }
-                }
-                RinButton("Send to Rin", { app.sendRecording(lecture, course) }, enabled = idle && course.isNotBlank())
-            }
-        }
+private fun LectureHeading(title: String, date: String, folder: String, placeholder: Boolean = false, onFolder: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.SemiBold, color = if (placeholder) colors.onSurfaceVariant else colors.onSurface)
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(date, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        RinFolderBadge(folder, onFolder)
     }
+}
+
+private fun lectureFolderName(app: MainActivity, lecture: Lecture): String = when (val folder = lecture.folder.ifBlank { lecture.unit }) {
+    "" -> "No folder"
+    INBOX -> "Inbox"
+    else -> app.libraryCourses.firstOrNull { it.id == folder }?.name ?: folder
+}
+
+private fun lectureWork(app: MainActivity, lecture: Lecture, result: LectureContent?): LectureWork? = when {
+    app.uploadingLectureId == lecture.id -> LectureWork.Uploading
+    lecture.audioFailed -> LectureWork.TranscriptFailed
+    !lecture.submitted && app.failedUploadCourse(lecture) != null -> LectureWork.UploadFailed
+    result?.status == "failed" && result.canRetryNotes -> LectureWork.NotesFailed
+    result?.status == "failed" -> LectureWork.TranscriptFailed
+    lecture.submitted && result?.isComplete != true -> LectureWork.Processing
+    else -> null
+}
+
+private fun retryUploadCourse(app: MainActivity, lecture: Lecture): String? =
+    app.failedUploadCourse(lecture)?.takeIf { id -> app.uploadCourses(lecture).any { it.id == id } }
+
+private fun hasManualSend(app: MainActivity, lecture: Lecture): Boolean =
+    !lecture.submitted && !lecture.audioFailed && app.shortRecording?.id != lecture.id && app.uploadingLectureId != lecture.id &&
+        retryUploadCourse(app, lecture) == null
+
+private fun manualSendAction(app: MainActivity, lecture: Lecture, setMenu: (RinMenu?) -> Unit): SheetAction {
+    if (app.account == null) return SheetAction("account", "Sign in to send", enabled = app.busy.isBlank()) { next -> next {
+        setMenu(null)
+        app.accountOpen = true
+    } }
+    val courses = app.uploadCourses(lecture)
+    val course = courses.singleOrNull()
+    val label = when {
+        courses.isEmpty() -> "No course available to send"
+        course != null -> "Send to ${course.name}"
+        else -> "Send recording…"
+    }
+    return SheetAction("upload", label, enabled = app.busy.isBlank() && courses.isNotEmpty()) { next -> next {
+        if (course == null) setMenu(RinMenu.SendLecture(lecture))
+        else {
+            setMenu(null)
+            app.sendRecording(lecture, course.id)
+        }
+    } }
+}
+
+@Composable
+private fun LectureStatus(app: MainActivity, lecture: Lecture, work: LectureWork) {
+    val retry: (() -> Unit)? = when (work) {
+        LectureWork.UploadFailed -> retryUploadCourse(app, lecture)?.let { course -> { app.sendRecording(lecture, course); Unit } }
+        LectureWork.NotesFailed -> if (app.visible(lecture) && app.account != null) ({ app.retryNotes(lecture); Unit }) else null
+        else -> null
+    }
+    val result = app.content[lecture.id] ?: lecture.saved
+    RinLectureStatus(work, known = result != null || app.processingKnown(lecture.id), transcriptComplete = result?.transcriptComplete == true,
+        hasTranscript = result?.transcript?.isNotBlank() == true, retry = retry, enabled = app.busy.isBlank(), uploadProgress = app.uploadProgress)
 }
 
 @Composable

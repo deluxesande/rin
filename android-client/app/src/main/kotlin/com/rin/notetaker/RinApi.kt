@@ -19,6 +19,8 @@ internal data class LectureContent(
 internal data class Account(val id: String, val name: String, val courses: List<Course>)
 internal data class Correction(val id: String, val wrong: String, val right: String)
 
+internal class AudioProcessingFailed : IllegalStateException("Audio processing failed on the server. Your recording is still on this device.")
+
 internal class RinApi(apiAddress: String, authAddress: String, private val devStudent: String? = null) {
     private val api = address(apiAddress)
     private val auth = address(authAddress)
@@ -66,15 +68,17 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun createLecture(unit: String): String = post("/transcripts", "Create lecture", JSONObject().put("unit_id", unit)).getString("id")
 
-    fun sendLecture(id: String, audio: File) {
+    fun sendLecture(id: String, audio: File, onUploadProgress: (Float) -> Unit = {}) {
         val base = "/transcripts/${UUID.fromString(id)}"
         val part = post("$base/segments", "Register audio", JSONObject().put("seq", 0).put("filename", "lecture.m4a"))
-        if (part.optString("status") == "failed") error("Audio processing failed on the server. Your recording is still on this device.")
+        if (part.optString("status") == "failed") throw AudioProcessingFailed()
         part.optJSONObject("upload")?.let { form ->
-            upload(form, audio)
+            upload(form, audio, onUploadProgress)
             val job = UUID.fromString(part.getString("job_id"))
             val confirmed = post("/jobs/$job/uploaded", "Confirm audio", JSONObject())
-            check(confirmed.optString("status") in setOf("queued", "processing", "done")) { "The server did not accept this audio." }
+            val status = confirmed.optString("status")
+            if (status == "failed") throw AudioProcessingFailed()
+            check(status in setOf("queued", "processing", "done")) { "The server did not accept this audio." }
         }
         finishLecture(id)
     }
@@ -112,8 +116,9 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
 
     fun content(id: String): LectureContent {
         val base = "/transcripts/${UUID.fromString(id)}"
-        val transcript = JSONObject(get(base))
+        // Notes finish last. Read them first so a newer success can't hide an older partial transcript.
         val notes = JSONObject(get("$base/notes"))
+        val transcript = JSONObject(get(base))
         val segments = transcript.optJSONArray("segments") ?: JSONArray()
         val segmentStatuses = List(segments.length()) { segments.getJSONObject(it).optString("status") }
         val failed = "failed" in segmentStatuses
@@ -174,7 +179,7 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
         }
     }
 
-    private fun upload(form: JSONObject, audio: File) {
+    private fun upload(form: JSONObject, audio: File, onProgress: (Float) -> Unit) {
         val connection = connect(form.getString("url"))
         val boundary = "rin-${UUID.randomUUID()}"
         val fields = form.getJSONObject("fields")
@@ -194,7 +199,16 @@ internal class RinApi(apiAddress: String, authAddress: String, private val devSt
             connection.setFixedLengthStreamingMode(header.size + audio.length() + footer.size)
             connection.outputStream.use { stream: OutputStream ->
                 stream.write(header)
-                audio.inputStream().use { it.copyTo(stream) }
+                val meter = UploadMeter(audio.length(), onProgress)
+                audio.inputStream().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        stream.write(buffer, 0, read)
+                        meter.add(read)
+                    }
+                }
                 stream.write(footer)
             }
             verify(connection, "Upload audio")

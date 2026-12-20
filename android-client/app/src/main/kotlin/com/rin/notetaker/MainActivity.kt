@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -35,6 +36,13 @@ private val quietSuccesses = setOf("Saved on this device.", "Upload accepted. Ri
 private const val DEV_STUDENT = "00000000-0000-4000-8000-00000000a0d1"
 
 internal class MicChoice(val key: String, val label: String, val detail: String, val info: android.media.AudioDeviceInfo?)
+
+internal sealed interface NewNoteSession {
+    data object Recording : NewNoteSession
+    data class Saved(val lectureId: String) : NewNoteSession
+    data object NotSaved : NewNoteSession
+    data object Discarded : NewNoteSession
+}
 
 class MainActivity : ComponentActivity() {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -64,8 +72,21 @@ class MainActivity : ComponentActivity() {
     internal fun setAutoProcess(on: Boolean) { autoProcess = on; prefs.edit().putBoolean("auto_process", on).apply() }
     internal var recordingSince by mutableStateOf<Long?>(null)
         private set
+    internal var newNote by mutableStateOf<NewNoteSession?>(null)
+        private set
+
+    internal fun closeNewNote() {
+        if (recordingSince == null) newNote = null
+    }
     internal var uploadingLectureId by mutableStateOf<String?>(null)
         private set
+    /** Fraction of the audio file actually sent so far; null whenever no upload bytes are moving. */
+    internal var uploadProgress by mutableStateOf<Float?>(null)
+        private set
+    private val failedUploads = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Lectures whose upload this app finished and the server accepted, so their first processing stage is known, not guessed. */
+    private val acceptedUploads = mutableStateListOf<String>()
+    internal fun processingKnown(lectureId: String) = lectureId in acceptedUploads
     internal var busy by mutableStateOf("")
         private set
     // One-time microphone choice. null means the tester has not picked yet, so the first recording asks.
@@ -188,6 +209,7 @@ class MainActivity : ComponentActivity() {
                 if (error) message = "The microphone was interrupted. Check whether the recording was saved."
             }
             recordingSince = SystemClock.elapsedRealtime()
+            newNote = NewNoteSession.Recording
             // One reader of the recorder's peak meter: it resets on every read, so the orb and the debug readout share this.
             meterJob?.cancel()
             meterJob = jobs.launch { while (true) { lastPeak = recorder.peakAmplitude(); delay(33) } }
@@ -216,6 +238,7 @@ class MainActivity : ComponentActivity() {
         shortRecording = null
         runCatching { store.deletePermanently(lecture.id) }
         lectures = store.list()
+        newNote = if (lectures.any { it.id == lecture.id }) NewNoteSession.Saved(lecture.id) else NewNoteSession.Discarded
         message = "Recording discarded."
     }
 
@@ -232,6 +255,7 @@ class MainActivity : ComponentActivity() {
         lectures = store.list()
         var lecture = saved.getOrNull()
         if (lecture == null) {
+            newNote = NewNoteSession.NotSaved
             message = "The recording could not be finalized. Try recording again."
             return
         }
@@ -241,6 +265,7 @@ class MainActivity : ComponentActivity() {
             lecture = lecture.copy(folder = recordingFolder).also(store::save)
             lectures = store.list()
         }
+        newNote = NewNoteSession.Saved(lecture.id)
         // An accidental tap is not a lecture: the student decides before it is kept or sent.
         if (send && heldMs < SHORT_RECORDING_MS) { shortRecording = lecture; return }
         // Processing never waits on a choice: send straight away, to the folder's course or to the Inbox.
@@ -413,12 +438,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Polls until the lecture is processed, so notes appear on their own. A check mark marks it done. */
-    private val watching = mutableSetOf<String>()
+    private val watching = mutableMapOf<String, Job>()
 
     private fun watch(lecture: Lecture) {
         val client = api ?: return
-        if (!watching.add(lecture.id)) return
-        jobs.launch {
+        if (lecture.id in watching) return
+        watching[lecture.id] = jobs.launch {
             try {
                 repeat(60) {
                     delay(4000)
@@ -427,13 +452,13 @@ class MainActivity : ComponentActivity() {
                     if (api !== client || lectures.none { it.id == lecture.id }) return@launch
                     content = content + (lecture.id to result)
                     remember(lecture.id, result)
-                    if (result.status == "done" || result.status == "failed") {
+                    if (result.isComplete || result.status == "failed") {
                         showToast(if (result.status == "done") ToastKind.Success else ToastKind.Error, if (result.status == "failed") "Processing failed" else null)
                         return@launch
                     }
                 }
             } finally {
-                watching.remove(lecture.id)
+                watching.remove(lecture.id, coroutineContext.job)
             }
         }
     }
@@ -457,28 +482,58 @@ class MainActivity : ComponentActivity() {
         val saved = lectures.firstOrNull { it.id == lecture.id }?.saved
         if (lecture.submitted && owner() == lecture.owner && saved?.isComplete != true) {
             refresh(lecture)
-            if (content[lecture.id]?.status != "done") watch(lecture)
+            if (content[lecture.id]?.isComplete != true) watch(lecture)
         }
     }
 
+    internal fun uploadCourses(lecture: Lecture): List<Course> {
+        if (lecture.submitted || lecture.audioFailed || !visible(lecture) || shortRecording?.id == lecture.id) return emptyList()
+        val courses = account?.courses ?: return emptyList()
+        return when (lecture.unit) {
+            "" -> courses
+            INBOX -> listOf(Course(INBOX, "Inbox"))
+            else -> listOf(courses.firstOrNull { it.id == lecture.unit } ?: Course(lecture.unit, lecture.unit))
+        }
+    }
+
+    internal fun failedUploadCourse(lecture: Lecture): String? = failedUploads[lecture.id]
+
     internal fun sendRecording(lecture: Lecture, course: String) = task("Uploading") {
+        val current = lectures.firstOrNull { it.id == lecture.id && !it.submitted && !it.audioFailed } ?: return@task
+        if (shortRecording?.id == lecture.id) return@task
         uploadingLectureId = lecture.id
         val client = api ?: error("Sign in to send the recording.")
         val owner = owner()
-        require(lecture.owner.isBlank() || lecture.owner == owner) { "Sign in to the original account and server to send this recording." }
-        require(lecture.unit.isBlank() || lecture.unit == course) { "This recording already belongs to a different course." }
-        var updated = lecture.copy(owner = owner, unit = course)
-        withContext(Dispatchers.IO) {
-            store.save(updated)
-            if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
-            if (updated.remoteId.isBlank()) {
-                updated = updated.copy(remoteId = client.createLecture(course))
+        require(current.owner.isBlank() || current.owner == owner) { "Sign in to the original account and server to send this recording." }
+        require(current.unit.isBlank() || current.unit == course) { "This recording already belongs to a different course." }
+        var updated = current.copy(owner = owner, unit = course)
+        try {
+            withContext(Dispatchers.IO) {
+                store.save(updated)
+                if (course == INBOX) client.ensureUnit(INBOX, "Inbox")
+                if (updated.remoteId.isBlank()) {
+                    updated = updated.copy(remoteId = client.createLecture(course))
+                    store.save(updated)
+                }
+                client.sendLecture(updated.remoteId, store.audio(updated.id)) { sent ->
+                    // Called on the IO thread; state is written on main, and never after this upload has ended.
+                    jobs.launch { if (uploadingLectureId == lecture.id) uploadProgress = displayedUploadFraction(sent) }
+                }
+                updated = updated.copy(submitted = true)
                 store.save(updated)
             }
-            client.sendLecture(updated.remoteId, store.audio(updated.id))
-            updated = updated.copy(submitted = true)
-            store.save(updated)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: AudioProcessingFailed) {
+            failedUploads.remove(lecture.id)
+            withContext(Dispatchers.IO) { store.save(updated.copy(audioFailed = true)) }
+            throw error
+        } catch (error: Exception) {
+            failedUploads[lecture.id] = course
+            throw error
         }
+        failedUploads.remove(lecture.id)
+        if (lecture.id !in acceptedUploads) acceptedUploads += lecture.id
         if (course == INBOX) account = account?.let { user -> if (user.courses.any { it.id == INBOX }) user else user.copy(courses = user.courses + Course(INBOX, "Inbox")) }
         message = "Upload accepted. Rin is processing the lecture."
         watch(updated)
@@ -496,8 +551,15 @@ class MainActivity : ComponentActivity() {
         val client = api ?: return@task
         val result = content[lecture.id] ?: return@task
         if (lecture.owner != owner() || !result.canRetryNotes) return@task
-        withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        // A poll started before /finish can still return the previous failure.
+        watching.remove(lecture.id)?.cancel()
         content = content + (lecture.id to result.copy(status = "queued", canRetryNotes = false))
+        try {
+            withContext(Dispatchers.IO) { client.finishLecture(lecture.remoteId) }
+        } catch (error: Exception) {
+            content = content + (lecture.id to result)
+            throw error
+        }
         watch(lecture)
     }
 
@@ -559,8 +621,10 @@ class MainActivity : ComponentActivity() {
         if (pending.isEmpty()) return
         jobs.launch {
             for (lecture in pending) {
+                val previous = content[lecture.id]
                 val result = runCatching { withContext(Dispatchers.IO) { client.content(lecture.remoteId) } }.getOrNull() ?: continue
                 if (api !== client) return@launch
+                if (content[lecture.id] !== previous) continue
                 content = content + (lecture.id to result)
                 remember(lecture.id, result)
             }
@@ -612,6 +676,7 @@ class MainActivity : ComponentActivity() {
             } finally {
                 lectures = store.list()
                 uploadingLectureId = null
+                uploadProgress = null
                 busy = ""
             }
         }
