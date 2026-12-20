@@ -100,12 +100,7 @@ internal fun FolderTopics(app: MainActivity, folder: Course) {
         else Column {
             ranked.forEachIndexed { index, item ->
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
-                Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClickLabel = "Open questions") { app.showTopic(item) }
-                    .padding(vertical = 12.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(item.topic.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val questions = item.topic.questions.takeIf { it > 0 }?.let { "$it ${if (it == 1) "question" else "questions"}" }
-                    Text(listOfNotNull(revisionReason(item), questions).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                }
+                TopicRow(item, showCourse = false) { app.showTopic(item) }
             }
         }
     }
@@ -123,26 +118,20 @@ internal fun FolderPapers(app: MainActivity, folder: Course) {
         else Column {
             revision.papers.forEachIndexed { index, paper ->
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
-                val state = paperState(paper.status)
-                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 10.dp).semantics(mergeDescendants = true) {},
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(if (paper.year > 0) paper.year.toString() else "Past paper", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                        if (paper.title.isNotBlank()) Text(paper.title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (state == PaperState.Reading) ProcessingOrb(orbMotion(null, null), rinDark(), Modifier.size(40.dp), radiusDp = 8f)
-                    Text(state.label, style = MaterialTheme.typography.labelMedium, color = if (state == PaperState.Failed) colors.error else colors.onSurfaceVariant)
-                }
+                PaperRow(paper, null, app)
             }
         }
     }
 }
 
-internal enum class PaperState(val label: String) { Ready("Ready"), Reading("Reading"), Waiting("Waiting"), Failed("Couldn’t read") }
+internal enum class PaperState(val label: String) {
+    Ready("Ready"), Reading("Reading"), Waiting("Waiting"), Failed("Couldn’t read"), Unfinished("Upload didn’t finish")
+}
 
 internal fun paperState(status: String): PaperState = when (status) {
     "done" -> PaperState.Ready
     "processing" -> PaperState.Reading
     "failed" -> PaperState.Failed
+    "uploading", "" -> PaperState.Unfinished
     else -> PaperState.Waiting
 }

@@ -110,7 +110,9 @@ private fun RevisionCard(app: MainActivity, hasLectures: Boolean) {
                     RinButton("Try again", { app.loadHome(force = true) }, kind = RinButtonKind.Text)
                 }
                 data.papersWorking > 0 -> WorkingCard("Reading your past papers", "Topics appear here once they are ready.")
-                else -> GuideCard("Add a past paper", "Past papers tell Rin which topics are likely, so it can rank what to revise.")
+                else -> GuideCard("Add a past paper", "Past papers tell Rin which topics are likely, so it can rank what to revise.") {
+                    RinButton("Add a paper", app::openAddPaper, kind = RinButtonKind.Soft)
+                }
             }
         }
     }
@@ -134,7 +136,7 @@ private fun WorkingCard(title: String, body: String) {
     Card {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // Paper extraction reports no stage, so the orb stays still and grey instead of borrowing a lecture stage.
-            ProcessingOrb(orbMotion(null, null), rinDark(), Modifier.size(56.dp), radiusDp = 11f)
+            ProcessingOrb(orbMotion(null, null), rinDark(), Modifier.size(CardMark), radiusDp = CardOrbRadius)
             Column(Modifier.weight(1f)) {
                 CardTitle(title)
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -152,14 +154,16 @@ private fun RevisionTopics(app: MainActivity, ranked: List<RankedTopic>, partial
             ranked.forEachIndexed { index, item ->
                 val reason = revisionReason(item)
                 if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = colors.outlineVariant)
-                Column(Modifier.fillMaxWidth().heightIn(min = 64.dp)
-                    .clickable(role = Role.Button, onClickLabel = "Open questions") { app.showTopic(item) }
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(item.topic.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.topic.unitId, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.primary, maxLines = 1)
-                        Text(reason, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClickLabel = "Open questions") { app.showTopic(item) }
+                    .padding(horizontal = 20.dp, vertical = 10.dp).semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    RowTile("topic", container = colors.surfaceContainerHigh)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(item.topic.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.topic.unitId, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.primary, maxLines = 1)
+                            Text(reason, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -191,7 +195,7 @@ private fun ContinueCard(app: MainActivity, lecture: Lecture) {
                     excerpt.isNotBlank() -> Text(excerpt, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (working) ProcessingOrb(orbMotion(step, null), rinDark(), Modifier.size(56.dp), radiusDp = 11f)
+            if (working) ProcessingOrb(orbMotion(step, null), rinDark(), Modifier.size(CardMark), radiusDp = CardOrbRadius)
         }
     }
 }
@@ -262,19 +266,32 @@ private fun StatBlock(app: MainActivity, lectures: List<Lecture>, zone: ZoneId, 
 /** Questions for one topic, newest year first as the server returns them. Plain text only: it comes from uploaded PDFs. */
 @Composable
 internal fun TopicQuestionsView(app: MainActivity) {
-    val colors = MaterialTheme.colorScheme
     val ranked = app.openTopic ?: return
-    val detail = app.topicDetail
+    QuestionsView(ranked.topic.name, "${ranked.topic.unitId} · ${revisionReason(ranked)}", app.topicDetail?.questions,
+        app.topicFailed, "No questions for this topic yet.") { app.showTopic(ranked) }
+}
+
+@Composable
+internal fun PaperQuestionsView(app: MainActivity) {
+    val paper = app.openPaper ?: return
+    QuestionsView(paper.title.ifBlank { "Past paper" }, paper.year.takeIf { it > 0 }?.toString().orEmpty(),
+        app.paperQuestions, app.paperQuestionsFailed, "No questions were extracted for this paper.") { app.showPaper(paper) }
+}
+
+@Composable
+private fun QuestionsView(title: String, subtitle: String, questions: List<TopicQuestion>?, failed: Boolean,
+                          empty: String, onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(ranked.topic.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        Text("${ranked.topic.unitId} · ${revisionReason(ranked)}", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         when {
-            app.topicFailed -> GuideCard("Couldn’t load the questions", "Check your connection and try again.") {
-                RinButton("Try again", { app.showTopic(ranked) }, kind = RinButtonKind.Text)
+            failed -> GuideCard("Couldn’t load the questions", "Check your connection and try again.") {
+                RinButton("Try again", onRetry, kind = RinButtonKind.Text)
             }
-            detail == null -> Text("Loading questions…", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            detail.questions.isEmpty() -> Text("No questions for this topic yet.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            else -> detail.questions.forEach { question ->
+            questions == null -> Text("Loading questions…", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            questions.isEmpty() -> Text(empty, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            else -> questions.forEach { question ->
                 Card {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(questionLabel(question), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primary)
@@ -292,15 +309,3 @@ internal fun questionLabel(question: TopicQuestion): String = listOfNotNull(
     question.number.takeIf(String::isNotBlank)?.let { "Q$it" },
     question.marks.takeIf { it > 0 }?.let { "$it marks" },
 ).joinToString(" · ")
-
-/** Papers arrive in a later phase; until then this tab says so plainly instead of pretending. */
-@Composable
-internal fun PapersView(app: MainActivity, onSettings: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Papers", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-            RinProfileMenu(app.account?.name, { app.accountOpen = true }, onSettings)
-        }
-        RinEmptyState("papers", "Past papers are on their way", "Likely topics and past questions will live here.")
-    }
-}

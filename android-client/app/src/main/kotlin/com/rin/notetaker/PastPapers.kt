@@ -11,7 +11,7 @@ internal class Topic(
     val likelyScore: Double, val lecturerHints: Int, val questions: Int,
 )
 
-internal class PaperRow(val id: String, val year: Int, val title: String, val status: String)
+internal class PaperRow(val id: String, val year: Int, val title: String, val status: String, val preview: String = "", val canRetry: Boolean = false)
 
 /** One course's topics plus its papers; the processed ones are the denominator of "in 4 of 5 papers". */
 internal class UnitRevision(val unitId: String, val topics: List<Topic>, val papers: List<PaperRow>)
@@ -32,7 +32,8 @@ internal class HomeData(val units: List<UnitRevision>, val loadedAt: Long, val p
     val topics get() = units.flatMap { it.topics }
 
     private companion object {
-        val WORKING_PAPER = setOf("uploading", "queued", "processing")
+        // "uploading" is not work: an upload that never got confirmed stays there for a day, so it is shown as unfinished instead.
+        val WORKING_PAPER = setOf("queued", "processing")
     }
 }
 
@@ -46,17 +47,17 @@ internal fun parseTopics(rows: JSONArray, unitId: String): List<Topic> = List(ro
 
 internal fun parsePapers(rows: JSONArray): List<PaperRow> = List(rows.length()) { i ->
     val row = rows.getJSONObject(i)
-    PaperRow(row.getString("id"), row.optInt("year"), row.text("title"), row.text("status"))
+    PaperRow(row.getString("id"), row.optInt("year"), row.text("title"), row.text("status"), row.text("preview").take(280), row.optBoolean("can_retry"))
 }
 
-internal fun parseTopicDetail(body: JSONObject): TopicDetail {
-    val rows = body.optJSONArray("questions") ?: JSONArray()
-    // Question text comes from uploaded PDFs, so it is only ever shown as plain text.
-    val questions = List(rows.length()) { i ->
-        val row = rows.getJSONObject(i)
-        TopicQuestion(row.getString("id"), row.optInt("year"), row.text("number"), row.optInt("marks"), row.text("question_type"), row.text("content"))
-    }
-    return TopicDetail(body.text("name"), body.text("unit_id"), body.text("description"), questions)
+internal fun parseTopicDetail(body: JSONObject): TopicDetail = TopicDetail(
+    body.text("name"), body.text("unit_id"), body.text("description"), parseQuestions(body.optJSONArray("questions") ?: JSONArray()),
+)
+
+internal fun parseQuestions(rows: JSONArray, paperId: String? = null): List<TopicQuestion> = List(rows.length()) { i ->
+    val row = rows.getJSONObject(i)
+    require(paperId == null || row.getString("paper_id") == paperId)
+    TopicQuestion(row.getString("id"), row.optInt("year"), row.text("number"), row.optInt("marks"), row.text("question_type"), row.text("content"))
 }
 
 /** The best topics across every course: score first, then how many papers asked it, then name. */
@@ -95,3 +96,81 @@ internal fun stripDays(today: LocalDate, weeks: Int = 4): List<List<LocalDate>> 
     val first = weekStart(today).minusWeeks((weeks - 1).toLong())
     return List(weeks) { w -> List(7) { d -> first.plusDays((w * 7 + d).toLong()) } }
 }
+
+// ---- Adding a past paper ----
+
+internal const val MAX_PAPER_BYTES = 20L * 1024 * 1024
+private const val FIRST_PAPER_YEAR = 1990
+
+/** Why adding a paper stopped. Each reads differently to the student and offers a different next step. */
+internal enum class PaperProblem { NotPdf, TooLarge, Register, Upload }
+
+internal class PaperException(val problem: PaperProblem, cause: Throwable? = null) : Exception(cause)
+
+/** The server accepts years 1990 through next year. Null means valid. */
+internal fun paperYearProblem(year: Int?, thisYear: Int): String? = when {
+    year == null -> "Enter the year of the paper."
+    year < FIRST_PAPER_YEAR || year > thisYear + 1 -> "Use a year from $FIRST_PAPER_YEAR to ${thisYear + 1}."
+    else -> null
+}
+
+/** The server needs a .pdf filename of 1 to 255 characters. */
+internal fun isPdfName(name: String): Boolean = name.length in 1..255 && name.endsWith(".pdf", ignoreCase = true) && '\u0000' !in name
+
+/** A PDF starts with its signature; the worker checks it too, so failing early saves a doomed upload. */
+internal fun hasPdfSignature(head: ByteArray): Boolean = head.size >= 5 && String(head, 0, 5, Charsets.ISO_8859_1) == "%PDF-"
+
+/** A chosen course code: trimmed, 1 to 100 characters, and a name that is not blank. */
+internal fun newCourseProblem(code: String, name: String): String? = when {
+    code.trim().isEmpty() -> "Enter the course code, like CSC 2101."
+    code.trim().length > 100 -> "Keep the course code under 100 characters."
+    name.trim().isEmpty() -> "Enter the course name."
+    else -> null
+}
+
+internal class PaperEntry(val unitId: String, val paper: PaperRow)
+
+internal enum class PapersPage(val title: String) {
+    Overview("Papers"), Topics("Topics"), PastPapers("Past papers"),
+}
+
+internal class PapersPageContent(val topics: List<RankedTopic>, val papers: List<PaperEntry>)
+
+internal fun papersPageContent(units: List<UnitRevision>, page: PapersPage, course: String?): PapersPageContent {
+    val topics = when (page) {
+        PapersPage.PastPapers -> emptyList()
+        PapersPage.Overview -> topicsFor(units, course, limit = 2)
+        PapersPage.Topics -> topicsFor(units, course)
+    }
+    val papers = when (page) {
+        PapersPage.Topics -> emptyList()
+        PapersPage.Overview -> papersByYear(units, course).asSequence().flatMap { it.second }.take(2).toList()
+        PapersPage.PastPapers -> papersByYear(units, course).flatMap { it.second }
+    }
+    return PapersPageContent(topics, papers)
+}
+
+internal fun paperCount(papers: List<PaperRow>?): String = when (papers?.size) {
+    null -> "Paper count unavailable"
+    1 -> "1 paper"
+    else -> "${papers.size} papers"
+}
+
+/** Papers of the chosen courses (all when [unitId] is null), grouped by year, newest year first. */
+internal fun papersByYear(units: List<UnitRevision>, unitId: String?): List<Pair<Int, List<PaperEntry>>> = units
+    .filter { unitId == null || it.unitId == unitId }
+    .flatMap { unit -> unit.papers.map { PaperEntry(unit.unitId, it) } }
+    .groupBy { it.paper.year }
+    .toSortedMap(compareByDescending { it })
+    .map { (year, rows) -> year to rows.sortedBy { it.unitId } }
+
+/** Topics of the chosen courses (all when [unitId] is null), ranked as on Home. */
+internal fun topicsFor(units: List<UnitRevision>, unitId: String?, limit: Int = 100): List<RankedTopic> =
+    rankTopics(units.filter { unitId == null || it.unitId == unitId }, limit)
+
+/** A signed upload form lasts 30 minutes; reuse a ticket only while it is comfortably inside that. */
+internal fun offersPaperRetry(paper: PaperRow): Boolean = paper.canRetry && paper.status in setOf("failed", "uploading")
+
+/** How long and how often Papers looks again while a paper is being read. */
+internal const val PAPER_POLL_MS = 15_000L
+internal const val PAPER_POLL_LIMIT_MS = 10 * 60_000L

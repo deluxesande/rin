@@ -101,6 +101,7 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
     response = client.post("/papers", json=body, headers=headers)
     assert response.status_code == 201, response.text
     created = response.json()
+    assert papers("CSC 2101", owner)[0]["preview"] is None
     key = created["upload"]["fields"]["key"]
     assert key == f"papers/{created['job_id']}.pdf"
     policy = json.loads(base64.b64decode(created["upload"]["fields"]["policy"]))
@@ -122,7 +123,9 @@ with test_db(), patch.object(settings, "AUTH_ALLOW_INSECURE_DEV", True), TestCli
             ocr.assert_called_once()
             assert retried.call_count == 2 and retried.call_args.kwargs["pdf"] is None
         assert not paper.process_next()
-        assert papers("CSC 2101", owner)[0]["status"] == "done"
+        completed = papers("CSC 2101", owner)[0]
+        assert completed["status"] == "done"
+        assert completed["preview"] == "Define a tree"
         with connection() as db:
             row = db.execute(select(Paper.detected_route, Paper.extraction_route, Paper.marks_check).where(Paper.id == created["paper_id"])).one()
             assert tuple(row) == ("text", "ocr", "unavailable"), row  # the layer is digital, the route taken was the OCR fallback
